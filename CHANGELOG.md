@@ -24,6 +24,16 @@ major version. Each version links to its full GitHub release notes.
 - A site still on Pro 1.3 or older sees "Update Hooked on Facets Pro" on the
   License screen instead of the Freemius links.
 
+### Documentation
+
+- **`docs/creem-setup.md`** replaces the Freemius guide: step by step from test
+  mode to live, covering the Creem product with license keys, the Vercel license
+  server, a staging test purchase and releasing Pro updates.
+  `licensing-and-updates.md`, the launch checklist and the WordPress.org guide
+  describe Creem.
+- The privacy page names Creem, Vercel (license server) and GitHub (update
+  files) in place of Freemius, and says the free plugin sends no usage data.
+
 ### Added
 
 - **The License screen takes a Pro license key.** With Hooked on Facets Pro
@@ -31,7 +41,7 @@ major version. Each version links to its full GitHub release notes.
   Activate, Check again and Deactivate on this site. It shows the key's last
   four characters, how many sites use it and when it renews. Messages for a
   rejected key (wrong key, too many sites, expired) come from the license
-  server. Sites still on Pro 1.3 keep the Freemius view.
+  server. Sites still on Pro 1.3 are asked to update Pro.
 
 ## [1.5.0] - 2026-10-19
 
