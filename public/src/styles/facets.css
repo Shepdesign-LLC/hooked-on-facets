@@ -121,7 +121,14 @@
     --hof-option-gap:    12px;
     --hof-option-pad-y:  9px;
     --hof-option-accent: var(--hof-primary);
-    --hof-control-size:  20px;   /* native checkbox + radio */
+    --hof-control-size:  20px;   /* checkbox + radio box */
+    /* Checkbox and radio are drawn by the plugin, not the browser, so they
+       look the same on every OS and theme. The input stays a real input. */
+    --hof-control-radius:   6px;
+    --hof-control-border-w: 1.5px;
+    --hof-control-border:   color-mix(in oklab, var(--hof-muted) 45%, var(--hof-surface));
+    --hof-control-bg:       var(--hof-surface);
+    --hof-control-mark:     var(--hof-on-primary);
 
     /* ── Toggle ──────────────────────────────────────────────────────── */
     --hof-toggle-track-w:    46px;
@@ -268,14 +275,91 @@
     text-decoration: none;
 }
 
+/* Drawn controls. appearance: none keeps the real input (keyboard, form
+   state, screen readers) and lets the plugin paint the box: a rounded
+   square that fills with the accent and pops a check in, or a ring with a
+   dot for radios. Shared by option rows and the hierarchy tree. */
 .hof-facet .hof-facet-option input[type='checkbox'],
-.hof-facet .hof-facet-option input[type='radio'] {
-    accent-color: var(--hof-option-accent);
+.hof-facet .hof-facet-option input[type='radio'],
+.hof-facet .hof-hierarchy-label input[type='checkbox'] {
+    appearance: none;
+    -webkit-appearance: none;
+    display: inline-grid;
+    place-content: center;
     width: var(--hof-control-size);
     height: var(--hof-control-size);
     margin: 0;
+    padding: 0;
     flex-shrink: 0;
+    border: var(--hof-control-border-w) solid var(--hof-control-border);
+    border-radius: var(--hof-control-radius);
+    background: var(--hof-control-bg);
+    color: var(--hof-control-mark);
     cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.hof-facet .hof-facet-option input[type='radio'] {
+    border-radius: 50%;
+}
+
+.hof-facet .hof-facet-option input[type='checkbox']::before,
+.hof-facet .hof-hierarchy-label input[type='checkbox']::before {
+    content: "";
+    width: 12px;
+    height: 12px;
+    background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6l4.5-5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6l4.5-5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    transform: scale(0);
+    transition: transform 160ms cubic-bezier(0.3, 1.5, 0.6, 1);
+}
+
+.hof-facet .hof-facet-option input[type='radio']::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+    transform: scale(0);
+    transition: transform 160ms cubic-bezier(0.3, 1.5, 0.6, 1);
+}
+
+.hof-facet .hof-facet-option input:checked,
+.hof-facet .hof-hierarchy-label input:checked {
+    border-color: var(--hof-option-accent);
+    background: var(--hof-option-accent);
+}
+
+.hof-facet .hof-facet-option input:checked::before,
+.hof-facet .hof-hierarchy-label input:checked::before {
+    transform: scale(1);
+}
+
+.hof-facet .hof-facet-option:hover input:not(:checked),
+.hof-facet .hof-hierarchy-label:hover input:not(:checked) {
+    border-color: color-mix(in oklab, var(--hof-option-accent) 55%, var(--hof-control-border));
+}
+
+.hof-facet .hof-facet-option input:focus-visible,
+.hof-facet .hof-hierarchy-label input:focus-visible {
+    outline: var(--hof-focus-ring-w) solid var(--hof-focus-ring);
+    outline-offset: 2px;
+}
+
+.hof-facet .hof-facet-link:focus-visible {
+    outline: var(--hof-focus-ring-w) solid var(--hof-focus-ring);
+    outline-offset: 2px;
+    border-radius: var(--hof-radius-xs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .hof-facet .hof-facet-option input,
+    .hof-facet .hof-facet-option input::before,
+    .hof-facet .hof-hierarchy-label input,
+    .hof-facet .hof-hierarchy-label input::before {
+        transition: none;
+    }
 }
 
 .hof-facet .hof-facet-option:has(input:checked) {
@@ -1494,20 +1578,22 @@
 }
 
 /* ── Hierarchy facet ────────────────────────────────────────────────────── */
-.hof-hierarchy-tree,
-.hof-hierarchy-children {
+/* Scoped under .hof-facet so theme rules like `.widget ul { margin-left }`
+   (0,1,1) don't shift the tree. */
+.hof-facet .hof-hierarchy-tree,
+.hof-facet .hof-hierarchy-children {
     list-style: none;
     margin: 0;
     padding: 0;
 }
 
-.hof-hierarchy-children {
+.hof-facet .hof-hierarchy-children {
     margin-left: var(--hof-hierarchy-indent);
     padding-left: 8px;
     border-left: 1px var(--hof-hierarchy-guide-style) var(--hof-hierarchy-guide-color);
 }
 
-.hof-hierarchy-row {
+.hof-facet .hof-hierarchy-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -1544,13 +1630,6 @@
     text-decoration: none;
 }
 
-.hof-hierarchy-label input[type='checkbox'] {
-    accent-color: var(--hof-option-accent);
-    width: var(--hof-control-size);
-    height: var(--hof-control-size);
-    margin: 0;
-}
-
 .hof-hierarchy-has-children > details > summary {
     list-style: none;
     cursor: pointer;
@@ -1564,12 +1643,24 @@
 }
 
 .hof-hierarchy-has-children > details > summary::before {
-    content: '▸';
-    display: inline-block;
+    content: "";
+    flex-shrink: 0;
     width: 12px;
-    font-size: 0.75rem;
-    color: var(--hof-muted);
+    height: 12px;
+    background: var(--hof-muted);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M4.5 2.5 8 6l-3.5 3.5' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M4.5 2.5 8 6l-3.5 3.5' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
     transition: transform 160ms ease;
+}
+
+/* Leaves line up with their siblings' checkboxes, not their chevrons. */
+.hof-facet .hof-hierarchy-tree:has(> .hof-hierarchy-has-children) > .hof-hierarchy-row:not(.hof-hierarchy-has-children),
+.hof-facet .hof-hierarchy-children:has(> .hof-hierarchy-has-children) > .hof-hierarchy-row:not(.hof-hierarchy-has-children) {
+    padding-left: calc(12px + var(--hof-option-gap));
+}
+
+.hof-hierarchy-has-children > details > summary .hof-hierarchy-label {
+    flex: 1;
 }
 
 .hof-hierarchy-has-children > details[open] > summary::before {

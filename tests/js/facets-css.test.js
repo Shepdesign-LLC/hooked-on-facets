@@ -270,3 +270,47 @@ describe('option rows under theme widget CSS', () => {
         expect(getComputedStyle(list).marginLeft).toBe('-10px');
     });
 });
+
+describe('drawn checkbox and radio controls', () => {
+    it('draws option and hierarchy inputs instead of using the browser control', () => {
+        const rule = facetsCss.match(/\.hof-facet \.hof-hierarchy-label input\[type='checkbox'\] \{([^}]*)\}/)[1];
+        expect(rule).toMatch(/appearance: none;/);
+        expect(rule).toMatch(/border-radius: var\(--hof-control-radius\);/);
+        expect(facetsCss).not.toMatch(/accent-color:/);
+    });
+
+    it('rounds radios fully and fills checked controls with the option accent', () => {
+        expect(facetsCss).toMatch(/\.hof-facet \.hof-facet-option input\[type='radio'\] \{\s*border-radius: 50%;/);
+        expect(facetsCss).toMatch(/input:checked \{[^}]*background: var\(--hof-option-accent\);/);
+    });
+
+    it('gives the drawn controls a visible keyboard focus ring', () => {
+        expect(facetsCss).toMatch(/\.hof-facet \.hof-facet-option input:focus-visible,[^{]*\{[^}]*outline: var\(--hof-focus-ring-w\) solid/);
+    });
+
+    it('respects reduced motion', () => {
+        expect(facetsCss).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.hof-facet \.hof-facet-option input,/);
+    });
+});
+
+describe('hierarchy tree under theme widget CSS', () => {
+    let themeEl;
+
+    beforeEach(() => {
+        themeEl = document.createElement('style');
+        themeEl.textContent = '.widget ul { margin: 0 0 1em 1.5em; padding-left: 1em; }';
+        document.head.appendChild(themeEl);
+        document.body.innerHTML = `
+            <div class="widget"><div class="hof-facet hof-facet-hierarchy">
+                <ul class="hof-hierarchy-tree"><li class="hof-hierarchy-row">x</li></ul>
+            </div></div>`;
+    });
+
+    afterEach(() => themeEl.remove());
+
+    it('keeps the tree flush with the facet', () => {
+        const tree = getComputedStyle(document.querySelector('.hof-hierarchy-tree'));
+        expect(tree.marginLeft).toBe('0px');
+        expect(tree.paddingLeft).toBe('0px');
+    });
+});
