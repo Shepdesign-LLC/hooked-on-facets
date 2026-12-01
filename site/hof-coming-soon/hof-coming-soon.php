@@ -79,6 +79,8 @@ function hof_soon_render( string $template, array $vars = array() ): string {
 	$vars += array(
 		'home_url'    => home_url( '/' ),
 		'privacy_url' => home_url( '/privacy/' ),
+		'assets_url'  => plugins_url( 'assets/', __FILE__ ),
+		'assets_dir'  => __DIR__ . '/assets/',
 	);
 	ob_start();
 	( static function ( string $hof_file, array $hof_vars ): void {

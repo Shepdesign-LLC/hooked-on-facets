@@ -27,6 +27,26 @@ The form asks for an email and an optional first name. Sign-ups post to
 the `hof_soon_pending` option and retried hourly. The visitor still sees success, and wp-admin shows
 what Bento said.
 
+## The homepage
+
+Hero and sign-up, then a live demo, six "built for WooCommerce" cards, two admin screenshots,
+the builders strip and a closing link back to the sign-up.
+
+The **live demo** (`templates/partials/demo.php` and `demo.js`) is a small WooCommerce-style
+shop: search, category pills with counts, colour swatches, a price slider and an in-stock
+toggle filtering 12 products in the browser. It shows the shop URL hooked on facets would
+give each filter state (pretty URLs), and dims values that would leave nothing, like the
+plugin's "show values with no results" setting. The page is rendered in full on the server,
+so without JavaScript every product still shows.
+
+The catalog is `includes/demo-products.php`. **Product photos** go in
+`assets/products/<slug>.jpg` (square, 800 px). A product without its file shows a coloured
+placeholder, so photos can be added one at a time. Each product's `photo` field is the search
+phrase for it on Pexels. Record every photo's source in `assets/products/CREDITS.md`.
+
+The admin screenshots in `assets/screens/` are cropped from `.wordpress-org/screenshot-1.png`
+and `screenshot-2.png`.
+
 ## Privacy policy
 
 `templates/privacy.php` covers the site, the free plugin and Pro. It is linked from the sign-up form

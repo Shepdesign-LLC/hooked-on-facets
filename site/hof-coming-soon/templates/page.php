@@ -1,7 +1,8 @@
 <?php
 /**
  * The stand-in homepage. Self-contained: inline CSS and JS, no external requests.
- * Expects $endpoint_url (the REST subscribe route), $home_url and $privacy_url.
+ * Expects $endpoint_url (the REST subscribe route), $home_url, $privacy_url,
+ * $assets_url and $assets_dir. Images are files in assets/, served from this site.
  */
 defined( 'ABSPATH' ) || exit;
 ?><!DOCTYPE html>
@@ -11,7 +12,7 @@ defined( 'ABSPATH' ) || exit;
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, follow">
 <title>hooked on facets — filtering, finally fun.</title>
-<meta name="description" content="Faceted search and filtering for WordPress and WooCommerce, built for motion. Join the beta.">
+<meta name="description" content="Faceted search and filters for WooCommerce stores: live counts, crawlable filter URLs and sub-50ms queries on 100k+ products. Try the live demo and join the beta.">
 <style>
 <?php readfile( __DIR__ . '/partials/base.css' ); ?>
 .grid{display:grid;gap:14px;grid-template-columns:repeat(12,1fr);grid-auto-rows:minmax(120px,auto)}
@@ -43,7 +44,68 @@ button:hover{filter:brightness(1.07)}button[disabled]{opacity:.6;cursor:wait}
 .builders .k{font-family:var(--mono);font-size:11px;color:var(--ink-500);text-transform:uppercase;letter-spacing:.1em;margin-right:6px}
 .pill{font-size:12px;color:var(--ink-700);padding:5px 12px;border:1px solid var(--ink-200);border-radius:var(--r-pill);background:var(--cream)}
 .tile{min-width:0}
-@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}.hero,.signup,.feat,.builders{grid-column:auto;grid-row:auto}}
+.cta{display:inline-flex;align-items:center;gap:8px;margin-top:26px;width:max-content;font-size:15px;font-weight:500;color:var(--purple);text-decoration:none;border-bottom:1px solid var(--purple-400);padding-bottom:2px}
+.cta:hover{color:var(--purple-700);border-color:var(--purple-700)}
+.wide{grid-column:span 12}
+h2.sec{font-size:clamp(24px,3vw,32px);font-weight:500;letter-spacing:-.02em;line-height:1.15;margin-bottom:10px}
+.lede{font-size:16px;line-height:1.6;color:var(--ink-700);max-width:640px}
+.demo{background:var(--white)}
+.shop{display:grid;grid-template-columns:230px minmax(0,1fr);gap:28px;margin-top:28px}
+.facets{display:flex;flex-direction:column;gap:22px}
+.facet{border:0;min-width:0}
+.facet-label{display:block;font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-500);margin-bottom:10px;padding:0}
+.demo .in{font:inherit;font-size:14px;padding:10px 12px;border-radius:var(--r-md);border:1px solid var(--ink-200);background:var(--cream);color:var(--ink);width:100%}
+.btns{display:flex;flex-wrap:wrap;gap:6px}
+.fbtn{font:inherit;font-size:13px;font-weight:500;display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--purple);border-radius:var(--r-pill);background:var(--white);color:var(--purple);cursor:pointer}
+.fbtn .n{font-size:11px;padding:0 6px;border-radius:var(--r-pill);background:var(--purple-50);color:var(--purple-700);font-variant-numeric:tabular-nums}
+.fbtn[aria-pressed=true]{background:var(--purple);color:#fff}
+.fbtn[aria-pressed=true] .n{background:rgba(255,255,255,.2);color:#fff}
+.fbtn:disabled{opacity:.45;border-style:dashed;cursor:not-allowed}
+.swatches{display:flex;flex-wrap:wrap;gap:8px}
+.sw{width:28px;height:28px;padding:0;border-radius:50%;border:1px solid var(--ink-200);background:var(--c);cursor:pointer;box-shadow:0 0 0 2px var(--white)}
+.sw[aria-pressed=true]{box-shadow:0 0 0 2px var(--white),0 0 0 4px var(--purple)}
+.sw:disabled{opacity:.3;cursor:not-allowed}
+input[type=range]{width:100%;accent-color:var(--purple)}
+.range-out{display:block;margin-top:6px;font-family:var(--mono);font-size:12px;color:var(--ink-700)}
+.toggle{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--ink);cursor:pointer}
+.toggle input{width:18px;height:18px;accent-color:var(--purple)}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.count{font-family:var(--mono);font-size:12px;color:var(--ink-700);font-variant-numeric:tabular-nums}
+.sort select{font:inherit;font-size:13px;padding:7px 10px;border-radius:var(--r-md);border:1px solid var(--ink-200);background:var(--white);color:var(--ink)}
+.url{display:flex;gap:2px;margin-top:10px;padding:8px 12px;border-radius:var(--r-md);background:var(--cream);border:1px solid var(--ink-200);font-family:var(--mono);font-size:12px;color:var(--ink-500);overflow-x:auto;white-space:nowrap}
+.url code{color:var(--purple-700);font-family:inherit}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chips[hidden]{display:none}
+.chip{font:inherit;font-size:12px;padding:4px 10px;border:1px solid var(--ink-200);border-radius:var(--r-pill);background:var(--cream);color:var(--ink-700);cursor:pointer}
+.chip:hover{border-color:var(--purple-400);color:var(--purple)}
+.cards{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px;margin-top:16px}
+.card{position:relative;border:1px solid var(--ink-200);border-radius:var(--r-md);overflow:hidden;background:var(--white)}
+.card[hidden]{display:none}
+.card img,.ph{display:block;width:100%;aspect-ratio:1;object-fit:cover;background:var(--cream)}
+.ph{display:flex;align-items:center;justify-content:center;background:linear-gradient(150deg,color-mix(in srgb,var(--c) 70%,#fff),var(--c));font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase}
+.ph::after{content:attr(data-label);background:rgba(255,255,255,.88);color:var(--ink);padding:4px 10px;border-radius:var(--r-pill)}
+.badge{position:absolute;top:10px;left:10px;font-family:var(--mono);font-size:10px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;padding:3px 8px;border-radius:var(--r-pill)}
+.badge.sale{background:var(--coral);color:#fff}
+.badge.out{background:var(--dark);color:#fff}
+.card-body{padding:12px 14px 14px}
+.card h3{font-size:15px;font-weight:500;letter-spacing:-.01em;margin-bottom:4px}
+.meta{font-family:var(--mono);font-size:11px;color:var(--ink-500);margin-bottom:8px}
+.price{font-size:14px;font-weight:500;font-variant-numeric:tabular-nums}
+.price s{color:var(--ink-500);font-weight:400;margin-right:4px}
+.price ins{text-decoration:none;color:var(--coral)}
+.empty{margin-top:16px;padding:24px;text-align:center;border:1px dashed var(--ink-200);border-radius:var(--r-md);font-size:14px;color:var(--ink-700)}
+.linkbtn{font:inherit;padding:0;border:0;background:none;color:var(--purple);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.note{margin-top:22px;font-family:var(--mono);font-size:11px;line-height:1.6;color:var(--ink-500)}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.demo button:focus-visible,.demo input:focus-visible,.demo select:focus-visible,.cta:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
+.shot{grid-column:span 6;display:flex;flex-direction:column;gap:14px}
+.shot img{width:100%;height:auto;border-radius:var(--r-md);border:1px solid var(--ink-200);background:var(--white)}
+.shot figcaption h3{font-size:18px;font-weight:500;letter-spacing:-.015em;margin-bottom:4px}
+.shot figcaption p{font-size:14px;line-height:1.5;color:var(--ink-700)}
+.closing{grid-column:span 12;display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between}
+.closing .cta{margin-top:0}
+.feat code{font-family:var(--mono);font-size:.88em;background:var(--white);border:1px solid var(--ink-200);border-radius:4px;padding:1px 5px}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}.hero,.signup,.feat,.builders,.wide,.shot,.closing{grid-column:auto;grid-row:auto}.shop{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -52,9 +114,10 @@ button:hover{filter:brightness(1.07)}button[disabled]{opacity:.6;cursor:wait}
 
   <div class="grid">
     <section class="tile hero">
-      <p class="eyebrow">The new filter standard</p>
+      <p class="eyebrow">Filters for WooCommerce</p>
       <h1>Filtering,<br>finally fun.</h1>
-      <p class="sub">WordPress filters built for motion. Auto-hooks any builder. Indexes 100k+ products in milliseconds and designs itself into your theme.</p>
+      <p class="sub">Faceted search and filters for WooCommerce stores. Auto-hooks your shop and any builder, indexes 100k+ products in milliseconds and designs itself into your theme.</p>
+      <a class="cta" href="#demo">Try the live demo <span aria-hidden="true">↓</span></a>
     </section>
 
     <section class="tile signup" aria-labelledby="join">
@@ -76,14 +139,38 @@ button:hover{filter:brightness(1.07)}button[disabled]{opacity:.6;cursor:wait}
       <p class="fine">No spam. Unsubscribe anytime. <a href="<?php echo esc_url( $privacy_url ); ?>">How we use your email</a>.</p>
     </section>
 
-    <section class="tile feat"><b>Speed</b><h3>Sub-50ms queries</h3><p>A purpose-built index, so filters answer before you notice.</p></section>
-    <section class="tile feat"><b>Fit</b><h3>Designs itself into your theme</h3><p>Brand tokens in, matching facets out. No CSS fights.</p></section>
-    <section class="tile feat"><b>Reach</b><h3>Auto-hooks your builder</h3><p>Drop in and it finds your query loop. No shortcode archaeology.</p></section>
+<?php require __DIR__ . '/partials/demo.php'; ?>
+
+    <section class="tile wide" aria-labelledby="why">
+      <p class="eyebrow">Built for WooCommerce</p>
+      <h2 class="sec" id="why">Everything your shop already knows becomes a filter</h2>
+      <p class="lede">Categories, attributes, price and stock come straight from WooCommerce. No re-entering data, no template edits.</p>
+    </section>
+    <section class="tile feat"><b>Speed</b><h3>Sub-50ms queries</h3><p>A purpose-built index, so filters answer before you notice, even on 100k+ products.</p></section>
+    <section class="tile feat"><b>Attributes</b><h3>Brand, size, colour, price</h3><p>Product attributes, categories, price and stock status are picked up as filter sources. Colour attributes can show as swatches.</p></section>
+    <section class="tile feat"><b>Counts</b><h3>Live counts, no dead ends</h3><p>Every value shows how many products it leaves. Ones that would empty the page are dimmed, or hidden if you prefer.</p></section>
+    <section class="tile feat"><b>SEO</b><h3>Filter pages Google can crawl</h3><p>Turn <code>?hof[color]=blue</code> into <code>/shop/filter/color/blue/</code>, with canonical URLs and redirects handled for you.</p></section>
+    <section class="tile feat"><b>Fit</b><h3>Designs itself into your theme</h3><p>Brand tokens in, matching facets out. Pills, swatches and lists all read your colours. No CSS fights.</p></section>
+    <section class="tile feat"><b>Reach</b><h3>Auto-hooks your builder</h3><p>Drop in and it finds your shop loop, in WooCommerce templates or your page builder. No shortcode archaeology.</p></section>
+
+    <figure class="tile shot">
+      <img src="<?php echo esc_url( $assets_url . 'screens/editor.webp' ); ?>" alt="The hooked on facets facet editor: a product category facet with its source, type options and a live preview of 36 products" width="1400" height="971" loading="lazy" decoding="async">
+      <figcaption><h3>Build a facet in a minute</h3><p>Pick what it applies to, then its source and type. The preview runs against your real products before you save.</p></figcaption>
+    </figure>
+    <figure class="tile shot">
+      <img src="<?php echo esc_url( $assets_url . 'screens/dashboard.webp' ); ?>" alt="The hooked on facets dashboard: query times, products indexed, most-used facets and filters that find nothing" width="1400" height="971" loading="lazy" decoding="async">
+      <figcaption><h3>See what shoppers filter by</h3><p>Query times, the most-used facets, and the filter combinations that find nothing, so you know what to stock.</p></figcaption>
+    </figure>
 
     <section class="tile builders" aria-label="Works with">
       <span class="k">Auto-hooks</span>
       <span class="pill">Bricks</span><span class="pill">Elementor</span><span class="pill">Breakdance</span>
       <span class="pill">Oxygen</span><span class="pill">Gutenberg</span><span class="pill">WooCommerce</span>
+    </section>
+
+    <section class="tile closing" aria-labelledby="ready">
+      <h2 class="sec" id="ready">Ready to make your shop easier to browse?</h2>
+      <a class="cta" href="#join">Join the beta <span aria-hidden="true">↑</span></a>
     </section>
   </div>
 
@@ -107,6 +194,9 @@ button:hover{filter:brightness(1.07)}button[disabled]{opacity:.6;cursor:wait}
       .catch(function(){m.className='msg err';m.textContent='Network hiccup. Try again.';b.disabled=false;});
   });
 })();
+</script>
+<script>
+<?php readfile( __DIR__ . '/partials/demo.js' ); ?>
 </script>
 </body>
 </html>
