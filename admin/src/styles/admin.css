@@ -45,10 +45,115 @@ body.toplevel_page_hooked-on-facets .wrap {
     font-size: 0.92em;
 }
 
-#hof-admin-root input[type="checkbox"],
-#hof-admin-root input[type="radio"],
 #hof-admin-root input[type="range"] {
     accent-color: var(--hof-primary);
+}
+
+/* Checkbox and radio. wp-admin's forms.css already sets appearance: none on
+   every checkbox and radio and paints its own grey box with a blue check, so
+   accent-color never shows inside WordPress. The app draws its own instead,
+   the same control the storefront facets use: a rounded box that fills with
+   the brand and pops a check in, or a ring with a dot. */
+#hof-admin-root input[type="checkbox"],
+#hof-admin-root input[type="radio"] {
+    -webkit-appearance: none;
+    appearance: none;
+    display: inline-grid;
+    place-content: center;
+    flex-shrink: 0;
+    width: 18px;
+    min-width: 18px;
+    height: 18px;
+    margin: 0;
+    padding: 0 !important; /* beats forms.css's own !important */
+    border: 1.5px solid var(--hof-color-ink-300);
+    border-radius: 5px;
+    background: var(--hof-surface);
+    box-shadow: none;
+    color: var(--hof-on-primary);
+    line-height: 0;
+    vertical-align: middle;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+#hof-admin-root input[type="radio"] {
+    border-radius: 50%;
+}
+
+#hof-admin-root input[type="checkbox"]::before,
+#hof-admin-root input[type="radio"]::before {
+    content: "";
+    float: none;
+    margin: 0;
+    background: currentColor;
+    transform: scale(0);
+    transition: transform 160ms cubic-bezier(0.3, 1.5, 0.6, 1);
+}
+
+#hof-admin-root input[type="checkbox"]::before {
+    width: 12px;
+    height: 12px;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6l4.5-5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6l4.5-5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+#hof-admin-root input[type="radio"]::before {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+}
+
+#hof-admin-root input[type="checkbox"]:checked,
+#hof-admin-root input[type="radio"]:checked {
+    border-color: var(--hof-primary);
+    background: var(--hof-primary);
+}
+
+#hof-admin-root input[type="checkbox"]:checked::before,
+#hof-admin-root input[type="radio"]:checked::before {
+    transform: scale(1);
+}
+
+#hof-admin-root input[type="checkbox"]:hover:not(:checked):not(:disabled),
+#hof-admin-root input[type="radio"]:hover:not(:checked):not(:disabled) {
+    border-color: var(--hof-primary-light);
+}
+
+#hof-admin-root input[type="checkbox"]:focus,
+#hof-admin-root input[type="radio"]:focus {
+    box-shadow: none;
+    border-color: var(--hof-color-ink-300);
+}
+
+#hof-admin-root input[type="checkbox"]:checked:focus,
+#hof-admin-root input[type="radio"]:checked:focus {
+    border-color: var(--hof-primary);
+}
+
+#hof-admin-root input[type="checkbox"]:disabled,
+#hof-admin-root input[type="radio"]:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* Plain text links in copy. wp-admin colors every link #2271b1 and rings it
+   in the same blue on focus; links with their own class keep their styles. */
+#hof-admin-root a:not([class]) {
+    color: var(--hof-primary);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--hof-primary) 35%, transparent);
+    text-underline-offset: 3px;
+    transition: color 140ms ease, text-decoration-color 140ms ease;
+}
+
+#hof-admin-root a:not([class]):hover {
+    color: var(--hof-primary-deep);
+    text-decoration-color: currentColor;
+}
+
+#hof-admin-root a:not([class]):focus {
+    box-shadow: none;
 }
 
 #hof-admin-root :focus-visible {

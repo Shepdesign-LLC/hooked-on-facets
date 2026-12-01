@@ -32,6 +32,11 @@ major version. Each version links to its full GitHub release notes.
   ring, and motion is off under reduced-motion settings.
 - The category tree's expand arrow is a drawn chevron, and leaf rows line up
   with their siblings' checkboxes.
+- **Admin checkboxes, radios and links match the app inside WordPress.**
+  wp-admin draws its own grey checkbox with a blue check and colors every link
+  WordPress blue, which the admin's `accent-color` never overrode. The admin
+  now draws the same brand checkbox and radio as the storefront, and plain
+  links in its copy are brand purple.
 
 ### Fixed
 

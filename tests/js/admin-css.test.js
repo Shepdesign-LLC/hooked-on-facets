@@ -194,3 +194,31 @@ describe('fonts', () => {
         expect(tokens).toMatch(/--hof-font-mono:\s*'Geist Mono Variable'/);
     });
 });
+
+describe('WordPress form chrome', () => {
+    // wp-admin's forms.css draws every checkbox and radio itself (appearance:
+    // none, a grey box, a blue SVG check) and colors every link #2271b1, so
+    // accent-color alone never shows inside WordPress.
+    const rule = (selector) =>
+        decls.filter((d) => d.selector.split(',').map((s) => s.trim()).includes(selector)).map((d) => d.decl);
+
+    it('draws its own checkbox and radio instead of relying on accent-color', () => {
+        const box = rule('#hof-admin-root input[type="checkbox"]');
+        expect(box).toContain('appearance: none');
+        expect(box).toContain('border-radius: 5px');
+        expect(box).toContain('box-shadow: none');
+        expect(rule('#hof-admin-root input[type="checkbox"]:checked')).toContain('background: var(--hof-primary)');
+        expect(rule('#hof-admin-root input[type="radio"]')).toContain('border-radius: 50%');
+    });
+
+    it("replaces WordPress's blue check with its own mark", () => {
+        const mark = rule('#hof-admin-root input[type="checkbox"]::before');
+        expect(mark).toContain('content: ""');
+        expect(mark).toContain('float: none');
+    });
+
+    it('colors plain links with the brand, not wp-admin blue', () => {
+        expect(rule('#hof-admin-root a:not([class])')).toContain('color: var(--hof-primary)');
+        expect(rule('#hof-admin-root a:not([class]):focus')).toContain('box-shadow: none');
+    });
+});
