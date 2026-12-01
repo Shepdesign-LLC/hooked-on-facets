@@ -219,8 +219,10 @@
    crawlable link) as a sibling of the <label>, never inside it, so the row
    itself is the flex container and the label's ::after stretches over the
    whole row: a click anywhere on it toggles the input. The pretty link sits
-   above that layer and the runtime forwards its click to the input. */
-.hof-facet-options {
+   above that layer and the runtime forwards its click to the input.
+   The rules are scoped under .hof-facet (0,2,0) so theme sidebar CSS such as
+   `.widget ul li { display: block }` (0,1,2) can't break the row apart. */
+.hof-facet .hof-facet-options {
     list-style: none;
     margin: 0 -10px;
     padding: 0;
@@ -229,7 +231,7 @@
     gap: 2px;
 }
 
-.hof-facet-option {
+.hof-facet .hof-facet-option {
     position: relative;
     display: flex;
     align-items: center;
@@ -241,33 +243,33 @@
     transition: background-color 120ms ease;
 }
 
-.hof-facet-option:hover {
+.hof-facet .hof-facet-option:hover {
     background: var(--hof-hover-bg);
 }
 
-.hof-facet-option > label {
+.hof-facet .hof-facet-option > label {
     display: flex;
     align-items: center;
     gap: var(--hof-option-gap);
     cursor: pointer;
 }
 
-.hof-facet-option > label::after {
+.hof-facet .hof-facet-option > label::after {
     content: "";
     position: absolute;
     inset: 0;
     border-radius: inherit;
 }
 
-.hof-facet-option .hof-facet-link {
+.hof-facet .hof-facet-option .hof-facet-link {
     position: relative;
     z-index: 1;
     color: inherit;
     text-decoration: none;
 }
 
-.hof-facet-option input[type='checkbox'],
-.hof-facet-option input[type='radio'] {
+.hof-facet .hof-facet-option input[type='checkbox'],
+.hof-facet .hof-facet-option input[type='radio'] {
     accent-color: var(--hof-option-accent);
     width: var(--hof-control-size);
     height: var(--hof-control-size);
@@ -276,15 +278,15 @@
     cursor: pointer;
 }
 
-.hof-facet-option:has(input:checked) {
+.hof-facet .hof-facet-option:has(input:checked) {
     background: var(--hof-hover-bg);
 }
 
-.hof-facet-option:has(input:checked) .hof-facet-name {
+.hof-facet .hof-facet-option:has(input:checked) .hof-facet-name {
     font-weight: 600;
 }
 
-.hof-facet-option:has(input:checked) .hof-facet-count {
+.hof-facet .hof-facet-option:has(input:checked) .hof-facet-count {
     background: var(--hof-primary);
     color: var(--hof-on-primary);
 }
