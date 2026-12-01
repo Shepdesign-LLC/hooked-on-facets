@@ -200,7 +200,7 @@ final class Renderer {
             // Total = unfiltered catalog count over the indexed post types.
             global $wpdb;
             $table = $wpdb->prefix . \HookedOnFacets\Activator::TABLE;
-            $total_count = (int) $wpdb->get_var( "SELECT COUNT(DISTINCT object_id) FROM {$table}" );
+            $total_count = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(DISTINCT object_id) FROM %i', $table ) );
         }
 
         ob_start();
@@ -260,6 +260,7 @@ final class Renderer {
         $table = $wpdb->prefix . \HookedOnFacets\Activator::TABLE;
 
         $placeholders = implode( ', ', array_fill( 0, count( $values ), '%s' ) );
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name comes from $wpdb; the IN () list is generated %d/%s placeholders; all values are passed to prepare().
         $rows = $wpdb->get_results( $wpdb->prepare(
             "SELECT DISTINCT facet_value, facet_display
              FROM {$table} USE INDEX (facet_lookup)
@@ -267,6 +268,7 @@ final class Renderer {
              AND facet_value IN ({$placeholders})",
             array_merge( [ $facet_name ], $values )
         ), ARRAY_A );
+        // phpcs:enable
 
         $out = [];
         foreach ( (array) $rows as $r ) {
@@ -475,8 +477,9 @@ final class Renderer {
             global $wpdb;
             $table = $wpdb->prefix . \HookedOnFacets\Activator::TABLE;
             $rows  = $wpdb->get_results( $wpdb->prepare(
-                "SELECT facet_value, MIN(facet_display) AS display FROM {$table}
-                 WHERE facet_name = %s GROUP BY facet_value ORDER BY facet_value LIMIT 200",
+                'SELECT facet_value, MIN(facet_display) AS display FROM %i
+                 WHERE facet_name = %s GROUP BY facet_value ORDER BY facet_value LIMIT 200',
+                $table,
                 $name
             ), ARRAY_A );
             foreach ( (array) $rows as $r ) {

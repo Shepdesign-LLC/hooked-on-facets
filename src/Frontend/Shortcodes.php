@@ -104,7 +104,7 @@ final class Shortcodes implements Bootable {
 
         // Build a URL with all ?hof[*] params stripped — graceful fallback for
         // no-JS users; JS hijacks the click to clear state in place.
-        $url = remove_query_arg( array_keys( $this->collect_hof_query_keys() ) );
+        $url = remove_query_arg( $this->hof_query_keys() );
 
         return sprintf(
             '<a class="hof-reset" data-hof-reset href="%s">%s</a>',
@@ -114,18 +114,17 @@ final class Shortcodes implements Bootable {
     }
 
     /**
-     * @return array<string, mixed>
+     * Names of the ?hof* query args on this request. Only the keys are read,
+     * to strip them from the reset URL; the values are never used.
+     *
+     * @return string[]
      */
-    private function collect_hof_query_keys(): array {
-        if ( ! isset( $_GET ) || ! is_array( $_GET ) ) {
-            return [];
-        }
-        $out = [];
-        foreach ( $_GET as $key => $value ) {
-            if ( is_string( $key ) && str_starts_with( $key, 'hof' ) ) {
-                $out[ $key ] = $value;
-            }
-        }
-        return $out;
+    private function hof_query_keys(): array {
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only: the keys build a reset link.
+        $keys = array_keys( $_GET );
+        return array_values( array_filter(
+            $keys,
+            static fn( $key ): bool => is_string( $key ) && str_starts_with( $key, 'hof' )
+        ) );
     }
 }

@@ -9,6 +9,24 @@ major version. Each version links to its full GitHub release notes.
 
 ## [Unreleased]
 
+### Changed
+
+- **Ready for WordPress.org review.** The plugin passes the WordPress Coding
+  Standards security checks Plugin Check runs, with every remaining exception
+  explained in the code:
+  - Queries that only insert a table name use `prepare()` with the `%i`
+    identifier placeholder. The slug lookup's `LIMIT` is a placeholder too.
+  - Queries built from generated `IN ()` placeholders carry a short note saying
+    why they are safe.
+  - The swatch image picker's script and styles load through
+    `wp_add_inline_script()` / `wp_add_inline_style()` instead of being printed
+    in the footer.
+  - The admin and storefront bundles are marked `type="module"` on the tag
+    WordPress prints, keeping its `id`, instead of a hand-written `<script>`.
+  - The Reset link reads only the names of `?hof*` query args, never their
+    values.
+  - No `load_plugin_textdomain()`: WordPress loads translations itself.
+
 ## [2.0.0] - 2026-12-01
 
 A cleaner, more modern look everywhere, and no third-party SDK. Checkboxes and

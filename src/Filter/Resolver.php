@@ -136,7 +136,9 @@ final class Resolver implements IdResolver {
         $ids = null;
         if ( $parts !== null ) {
             $started = microtime( true );
+            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name from $wpdb; the subquery is built by build_filter_sql() from %s/%d placeholders and its params are passed to prepare().
             $rows    = $wpdb->get_col( $wpdb->prepare( $parts['sql'], $parts['params'] ) );
+            // phpcs:enable
             $this->recorder?->record_resolver_ms( ( microtime( true ) - $started ) * 1000 );
             $ids = array_map( 'intval', $rows );
         }
@@ -502,13 +504,16 @@ final class Resolver implements IdResolver {
 
         if ( $display === 'range' ) {
             if ( $subquery === null ) {
+                // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name from $wpdb; the subquery is built by build_filter_sql() from %s/%d placeholders and its params are passed to prepare().
                 $sql = $wpdb->prepare(
                     "SELECT MIN(facet_numeric) AS lo, MAX(facet_numeric) AS hi
                      FROM {$table}
                      WHERE facet_name = %s AND facet_numeric IS NOT NULL",
                     $name
                 );
+                // phpcs:enable
             } else {
+                // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name from $wpdb; the subquery is built by build_filter_sql() from %s/%d placeholders and its params are passed to prepare().
                 $sql = $wpdb->prepare(
                     "SELECT MIN(idx.facet_numeric) AS lo, MAX(idx.facet_numeric) AS hi
                      FROM {$table} idx
@@ -516,8 +521,11 @@ final class Resolver implements IdResolver {
                      WHERE idx.facet_name = %s AND idx.facet_numeric IS NOT NULL",
                     array_merge( $subquery['params'], [ $name ] )
                 );
+                // phpcs:enable
             }
+            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name from $wpdb; the subquery is built by build_filter_sql() from %s/%d placeholders and its params are passed to prepare().
             $row = $wpdb->get_row( $sql, ARRAY_A );
+            // phpcs:enable
             return [
                 'type' => 'range',
                 'min'  => $row && $row['lo'] !== null ? (float) $row['lo'] : null,
@@ -536,6 +544,7 @@ final class Resolver implements IdResolver {
         // (not COUNT(*)) so a multi-row-per-object meta facet still counts each
         // object once.
         if ( $subquery === null ) {
+            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name from $wpdb; the subquery is built by build_filter_sql() from %s/%d placeholders and its params are passed to prepare().
             $sql = $wpdb->prepare(
                 "SELECT facet_value AS value, MIN(facet_display) AS display, COUNT(DISTINCT object_id) AS cnt
                  FROM {$table}
@@ -544,7 +553,9 @@ final class Resolver implements IdResolver {
                  ORDER BY cnt DESC, display ASC",
                 $name
             );
+            // phpcs:enable
         } else {
+            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name from $wpdb; the subquery is built by build_filter_sql() from %s/%d placeholders and its params are passed to prepare().
             $sql = $wpdb->prepare(
                 "SELECT idx.facet_value AS value, MIN(idx.facet_display) AS display, COUNT(DISTINCT idx.object_id) AS cnt
                  FROM {$table} idx
@@ -554,9 +565,12 @@ final class Resolver implements IdResolver {
                  ORDER BY cnt DESC, display ASC",
                 array_merge( $subquery['params'], [ $name ] )
             );
+            // phpcs:enable
         }
 
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name from $wpdb; the subquery is built by build_filter_sql() from %s/%d placeholders and its params are passed to prepare().
         $rows = $wpdb->get_results( $sql, ARRAY_A ) ?: [];
+        // phpcs:enable
         return [
             'type'    => 'values',
             'buckets' => array_map(

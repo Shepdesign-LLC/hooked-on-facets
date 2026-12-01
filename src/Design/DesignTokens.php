@@ -46,7 +46,7 @@ final class DesignTokens {
     public static function brand(): array {
         static $brand = null;
         if ( $brand === null ) {
-            $raw   = file_get_contents( __DIR__ . '/brand-tokens.json' );
+            $raw   = file_get_contents( __DIR__ . '/brand-tokens.json' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local file inside the plugin, not a URL.
             $brand = is_string( $raw ) ? (array) json_decode( $raw, true ) : [];
         }
         return $brand;

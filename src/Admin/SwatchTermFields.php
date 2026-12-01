@@ -121,7 +121,7 @@ final class SwatchTermFields implements Bootable {
         }
 
         if ( array_key_exists( 'hof_swatch_color', $_POST ) ) {
-            $raw   = (string) wp_unslash( $_POST['hof_swatch_color'] );
+            $raw   = sanitize_text_field( wp_unslash( $_POST['hof_swatch_color'] ) );
             $color = $this->sanitize_color( $raw );
             if ( $color === '' ) {
                 delete_term_meta( $term_id, self::META_COLOR );
@@ -131,7 +131,7 @@ final class SwatchTermFields implements Bootable {
         }
 
         if ( array_key_exists( 'hof_swatch_image', $_POST ) ) {
-            $image_id = (int) $_POST['hof_swatch_image'];
+            $image_id = absint( wp_unslash( $_POST['hof_swatch_image'] ) );
             if ( $image_id > 0 && get_post_type( $image_id ) === 'attachment' ) {
                 update_term_meta( $term_id, self::META_IMAGE, $image_id );
             } else {
@@ -149,22 +149,37 @@ final class SwatchTermFields implements Bootable {
         if ( $hook !== 'edit-tags.php' && $hook !== 'term.php' ) {
             return;
         }
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only: picks which admin screens load the media picker.
         $taxonomy = isset( $_GET['taxonomy'] ) ? sanitize_key( wp_unslash( $_GET['taxonomy'] ) ) : '';
         if ( $taxonomy === '' || ! in_array( $taxonomy, $this->swatch_taxonomies(), true ) ) {
             return;
         }
 
         wp_enqueue_media();
-        add_action( 'admin_footer', [ $this, 'print_picker_script' ] );
+
+        // No file of its own: an empty handle carries the inline picker script
+        // and styles through the enqueue API, after the media modal loads.
+        wp_register_script( 'hof-swatch-picker', false, [ 'media-editor' ], HOF_VERSION, true );
+        wp_enqueue_script( 'hof-swatch-picker' );
+        wp_add_inline_script( 'hof-swatch-picker', $this->picker_script() );
+
+        wp_register_style( 'hof-swatch-picker', false, [], HOF_VERSION );
+        wp_enqueue_style( 'hof-swatch-picker' );
+        wp_add_inline_style( 'hof-swatch-picker', $this->picker_css() );
     }
 
     /**
-     * Inline picker script — small enough to not warrant a Vite entry.
+     * Media-picker behavior for the swatch image field — small enough to not
+     * warrant a Vite entry. Added with wp_add_inline_script().
      */
-    public function print_picker_script(): void {
-        ?>
-        <script>
-        (function () {
+    private function picker_script(): string {
+        $strings = wp_json_encode( [
+            'title'  => __( 'Choose swatch image', 'hooked-on-facets' ),
+            'button' => __( 'Use this image', 'hooked-on-facets' ),
+        ] );
+
+        $js = <<<'JS'
+        (function (strings) {
             if (!window.wp || !wp.media) return;
             var frame = null;
 
@@ -174,8 +189,8 @@ final class SwatchTermFields implements Bootable {
                     e.preventDefault();
                     var picker = btn.closest('[data-hof-swatch-picker]');
                     frame = wp.media({
-                        title:  '<?php echo esc_js( __( 'Choose swatch image', 'hooked-on-facets' ) ); ?>',
-                        button: { text: '<?php echo esc_js( __( 'Use this image', 'hooked-on-facets' ) ); ?>' },
+                        title:  strings.title,
+                        button: { text: strings.button },
                         library:  { type: 'image' },
                         multiple: false,
                     });
@@ -203,14 +218,18 @@ final class SwatchTermFields implements Bootable {
                     rm.hidden = true;
                 }
             });
-        })();
-        </script>
-        <style>
+        })(__HOF_STRINGS__);
+JS;
+
+        return str_replace( '__HOF_STRINGS__', (string) $strings, $js );
+    }
+
+    private function picker_css(): string {
+        return <<<'CSS'
         .hof-swatch-image-picker { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
         .hof-swatch-image-preview { width: 48px; height: 48px; background: #f0f0f1; border-radius: 4px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
         .hof-swatch-image-preview img { width: 100%; height: 100%; object-fit: cover; display: block; }
-        </style>
-        <?php
+CSS;
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────

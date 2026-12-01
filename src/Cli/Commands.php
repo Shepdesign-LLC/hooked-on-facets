@@ -113,14 +113,17 @@ final class Commands implements Bootable {
     public function status( array $args, array $assoc_args ): void {
         global $wpdb;
         $table   = $wpdb->prefix . \HookedOnFacets\Activator::TABLE;
-        $rows    = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table}" );
-        $objects = (int) $wpdb->get_var( "SELECT COUNT(DISTINCT object_id) FROM {$table}" );
+        $rows    = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', $table ) );
+        $objects = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(DISTINCT object_id) FROM %i', $table ) );
 
         $by_facet = $wpdb->get_results(
-            "SELECT facet_name AS name, COUNT(*) AS rows_n, COUNT(DISTINCT object_id) AS objects_n
-             FROM {$table}
-             GROUP BY facet_name
-             ORDER BY facet_name",
+            $wpdb->prepare(
+                'SELECT facet_name AS name, COUNT(*) AS rows_n, COUNT(DISTINCT object_id) AS objects_n
+                 FROM %i
+                 GROUP BY facet_name
+                 ORDER BY facet_name',
+                $table
+            ),
             ARRAY_A
         ) ?: [];
 

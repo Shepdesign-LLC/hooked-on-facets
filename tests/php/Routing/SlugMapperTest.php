@@ -58,7 +58,7 @@ final class SlugMapperTest extends TestCase {
             public string $prefix = 'wp_';
             public function __construct( private array &$rows, private int &$query_count, private string &$last_sql ) {}
             public function prepare( string $sql, ...$args ): string {
-                return str_replace( '%s', "'" . $args[0] . "'", $sql );
+                return \HookedOnFacets\Tests\Support\FakePrepare::sql( $sql, $args );
             }
             public function get_col( string $sql ): array {
                 $this->query_count++;
