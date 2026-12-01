@@ -5,7 +5,7 @@ Tags: facets, faceted search, filters, woocommerce, product filter
 Requires at least: 6.4
 Tested up to: 7.0
 Requires PHP: 8.2
-Stable tag: 1.5.0
+Stable tag: 2.0.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -119,6 +119,18 @@ lives in the public repository: https://github.com/Shepdesign-LLC/hooked-on-face
 4. The Styles screen — edit the `--hof-*` variables with a live preview of real facets.
 
 == Changelog ==
+
+= 2.0.0 =
+* Removed: the bundled Freemius SDK. The plugin contacts no outside service
+  and the ZIP is about 4 MB lighter. Breaking: `hof_fs()`, the
+  `hof_fs_loaded` action and the `HOF_FS_*` constants are gone.
+* Added: the License screen takes a Hooked on Facets Pro 1.4 license key.
+* Changed: storefront checkboxes and radios are drawn by the plugin, the
+  same on every OS and theme, with a brand focus ring.
+* Changed: admin checkboxes, radios and links use the brand look inside
+  WordPress instead of WordPress's grey and blue.
+* Fixed: checkbox rows no longer break apart in themes that style sidebar
+  lists.
 
 = 1.5.0 =
 * Changed: storefront facets are app-scale by default: 1rem text, 48px
@@ -267,6 +279,11 @@ lives in the public repository: https://github.com/Shepdesign-LLC/hooked-on-face
 * First public alpha.
 
 == Upgrade Notice ==
+
+= 2.0.0 =
+Removes the bundled Freemius SDK. If you use Hooked on Facets Pro, update Pro
+to 1.4 or newer first. Checkboxes and radios get a modern, theme-proof look.
+No reindex needed.
 
 = 1.5.0 =
 Storefront facets get bigger, app-scale controls and follow dark themes. Sites

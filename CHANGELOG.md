@@ -9,6 +9,17 @@ major version. Each version links to its full GitHub release notes.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-01
+
+A cleaner, more modern look everywhere, and no third-party SDK. Checkboxes and
+radios are drawn by the plugin on the storefront and in the admin, so they look
+the same on every OS, theme and WordPress install, and the bundled Freemius SDK
+is gone.
+
+**Breaking:** `hof_fs()`, the `hof_fs_loaded` action and the
+`HOF_FS_PRODUCT_ID` / `HOF_FS_PUBLIC_KEY` constants are removed. Sites on
+Hooked on Facets Pro need Pro 1.4 or newer.
+
 ### Removed
 
 - **The bundled Freemius SDK** (`freemius/`, `includes/freemius.php`,
@@ -496,7 +507,8 @@ Custom-field source line — ACF, Meta Box, and Pods.
 
 - First public alpha.
 
-[Unreleased]: https://github.com/Shepdesign/hooked-on-facets/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/Shepdesign/hooked-on-facets/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/Shepdesign/hooked-on-facets/releases/tag/v2.0.0
 [1.5.0]: https://github.com/Shepdesign/hooked-on-facets/releases/tag/v1.5.0
 [1.4.0]: https://github.com/Shepdesign/hooked-on-facets/releases/tag/v1.4.0
 [1.3.0]: https://github.com/Shepdesign/hooked-on-facets/releases/tag/v1.3.0
