@@ -75,6 +75,7 @@
     chips.hidden=!chips.childNodes.length;
 
     out.textContent='Up to $'+state.price;
+    price.style.setProperty('--fill',((state.price-price.min)/(max-price.min)*100)+'%');
     url.textContent=prettyUrl();
     empty.hidden=shown.length>0;
     var ms=performance.now()-t0;
