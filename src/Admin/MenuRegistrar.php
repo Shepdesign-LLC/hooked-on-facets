@@ -135,10 +135,21 @@ final class MenuRegistrar implements Bootable {
         // regex anchored on `<script src=`, so on 7.0 the module rewrite
         // became a no-op and our ES bundle loaded as a classic script —
         // colliding with the top-level `let wp = …` declarations across
-        // core's wp-includes/js/dist scripts.
-        $module = '<script type="module" src="' . esc_url( $src ) . '"></script>';
-        $pattern = '#<script\b[^>]*\bsrc=(["\'])' . preg_quote( $src, '#' ) . '\1[^>]*></script>#';
-        $replaced = preg_replace( $pattern, $module, $tag, 1 );
+        // core's wp-includes/js/dist scripts. The match below doesn't care
+        // about attribute order.
+        //
+        // Mark the tag WordPress printed as a module: drop any type= it
+        // carries and add type="module", leaving id and other attributes alone.
+        $pattern  = '#<script\b[^>]*\bsrc=(["\'])' . preg_quote( $src, '#' ) . '\1[^>]*>#';
+        $replaced = preg_replace_callback(
+            $pattern,
+            static function ( array $m ): string {
+                $open = (string) preg_replace( '#\s+type=(["\'])[^"\']*\1#', '', $m[0] );
+                return '<script type="module"' . substr( $open, strlen( '<script' ) );
+            },
+            $tag,
+            1
+        );
         return $replaced ?? $tag;
     }
 
@@ -256,7 +267,7 @@ final class MenuRegistrar implements Bootable {
             return null;
         }
 
-        $raw     = file_get_contents( $path );
+        $raw     = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local file inside the plugin, not a URL.
         $decoded = $raw !== false ? json_decode( $raw, true ) : null;
         $cache   = is_array( $decoded ) ? $decoded : false;
 
@@ -270,8 +281,7 @@ final class MenuRegistrar implements Bootable {
     private function count_indexed_products(): int {
         global $wpdb;
         $table = $wpdb->prefix . Activator::TABLE;
-        $sql   = "SELECT COUNT(DISTINCT object_id) FROM {$table}";
-        return (int) $wpdb->get_var( $sql );
+        return (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(DISTINCT object_id) FROM %i', $table ) );
     }
 
     /**

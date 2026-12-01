@@ -190,13 +190,23 @@ final class AssetLoader implements Bootable {
             return $tag;
         }
         // WP concatenates [wp_add_inline_script 'before'] + [main src tag] +
-        // ['after'] into $tag. Replace ONLY the src tag so any inline-before
-        // bootstrap (window.hofPublic = …) survives. Regex tolerates
-        // attribute reordering across WP versions (6.x had src first; 7.x
-        // puts id first). Same shape as MenuRegistrar::script_as_module.
-        $module   = '<script type="module" src="' . esc_url( $src ) . '"></script>';
-        $pattern  = '#<script\b[^>]*\bsrc=(["\'])' . preg_quote( $src, '#' ) . '\1[^>]*></script>#';
-        $replaced = preg_replace( $pattern, $module, $tag, 1 );
+        // ['after'] into $tag. Touch ONLY the src tag so any inline-before
+        // bootstrap (window.hofPublic = …) survives. The match tolerates
+        // attribute order across WP versions (6.x had src first; 7.x puts id
+        // first). Same shape as MenuRegistrar::script_as_module.
+        //
+        // Mark the tag WordPress printed as a module: drop any type= it
+        // carries and add type="module", leaving id and other attributes alone.
+        $pattern  = '#<script\b[^>]*\bsrc=(["\'])' . preg_quote( $src, '#' ) . '\1[^>]*>#';
+        $replaced = preg_replace_callback(
+            $pattern,
+            static function ( array $m ): string {
+                $open = (string) preg_replace( '#\s+type=(["\'])[^"\']*\1#', '', $m[0] );
+                return '<script type="module"' . substr( $open, strlen( '<script' ) );
+            },
+            $tag,
+            1
+        );
         return $replaced ?? $tag;
     }
 
@@ -283,7 +293,7 @@ final class AssetLoader implements Bootable {
             return null;
         }
 
-        $raw     = file_get_contents( $path );
+        $raw     = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local file inside the plugin, not a URL.
         $decoded = $raw !== false ? json_decode( $raw, true ) : null;
         $cache   = is_array( $decoded ) ? $decoded : false;
 

@@ -342,10 +342,12 @@ final class FacetPreview {
         }
         $ids          = array_slice( $matching, 0, $limit );
         $placeholders = implode( ', ', array_fill( 0, count( $ids ), '%d' ) );
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name comes from $wpdb; the IN () list is generated %d/%s placeholders; all values are passed to prepare().
         $posts        = (array) $wpdb->get_results( $wpdb->prepare(
             "SELECT ID, post_title FROM {$wpdb->posts} WHERE ID IN ({$placeholders}) ORDER BY post_date DESC",
             $ids
         ), ARRAY_A );
+        // phpcs:enable
 
         $labels = [];
         foreach ( $rows as $r ) {

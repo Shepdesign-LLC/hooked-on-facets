@@ -167,10 +167,15 @@ final class FilterState {
      * @return array<string, mixed>
      */
     private static function legacy_tail(): array {
+        // Shopper-facing filter URLs are public and read-only (they only narrow a
+        // product listing), so there is no nonce to check. Every key and value
+        // goes through Resolver::sanitize_filter_state(), which runs facet names
+        // through sanitize_key() and sanitizes each value by its shape.
+        // phpcs:disable WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
         if ( ! isset( $_GET['hof'] ) || ! is_array( $_GET['hof'] ) ) {
             return [];
         }
-        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only, sanitized below.
         return Resolver::sanitize_filter_state( wp_unslash( $_GET['hof'] ) );
+        // phpcs:enable
     }
 }

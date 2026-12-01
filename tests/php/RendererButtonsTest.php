@@ -71,7 +71,7 @@ final class RendererButtonsTest extends TestCase {
         $GLOBALS['wpdb'] = new class() {
             public string $prefix = 'wp_';
             public function prepare( string $sql, ...$args ): string {
-                return str_replace( '%s', "'" . $args[0] . "'", $sql );
+                return \HookedOnFacets\Tests\Support\FakePrepare::sql( $sql, $args );
             }
             public function get_col( string $sql ): array {
                 return str_contains( $sql, "'brand'" ) ? [ 'adidas', 'nike', 'tundra' ] : [];

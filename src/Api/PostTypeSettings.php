@@ -38,12 +38,14 @@ final class PostTypeSettings {
 
         if ( $slugs !== [] ) {
             $placeholders = implode( ', ', array_fill( 0, count( $slugs ), '%s' ) );
+            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name comes from $wpdb; the IN () list is generated %d/%s placeholders; all values are passed to prepare().
             $raw          = $wpdb->get_results( $wpdb->prepare(
                 "SELECT post_type AS type, COUNT(*) AS n FROM {$wpdb->posts}
                  WHERE post_status = 'publish' AND post_type IN ({$placeholders})
                  GROUP BY post_type",
                 $slugs
             ), ARRAY_A );
+            // phpcs:enable
             foreach ( (array) $raw as $r ) {
                 $counts[ (string) $r['type'] ] = (int) $r['n'];
             }

@@ -150,7 +150,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
         global $wpdb;
         $table = $wpdb->prefix . Activator::TABLE;
 
-        $wpdb->query( "TRUNCATE TABLE {$table}" );
+        $wpdb->query( $wpdb->prepare( 'TRUNCATE TABLE %i', $table ) );
         $this->bump_index_version();
 
         $facets = $this->get_configured_facets();
@@ -192,15 +192,18 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
 
         // Total up front so the progress callback can report done/total (used
         // to size the wp-cli progress bar). One COUNT — same as queue_reindex_all.
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table names come from $wpdb; IN () lists are generated %d/%s placeholders; the column name is allowlisted; all values are prepared.
         $total = (int) $wpdb->get_var( $wpdb->prepare(
             "SELECT COUNT(*) FROM {$wpdb->posts}
              WHERE post_status = 'publish' AND post_type IN ({$types_placeholders})",
             $types
         ) );
+        // phpcs:enable
 
         while ( true ) {
             // Keyset pagination — beats LIMIT/OFFSET at scale (no growing offset cost).
             $params   = array_merge( [ $last_id ], $types, [ self::BULK_BATCH_SIZE ] );
+            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table names come from $wpdb; IN () lists are generated %d/%s placeholders; the column name is allowlisted; all values are prepared.
             $post_ids = $wpdb->get_col( $wpdb->prepare(
                 "SELECT ID FROM {$wpdb->posts}
                  WHERE ID > %d
@@ -210,6 +213,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
                  LIMIT %d",
                 $params
             ) );
+            // phpcs:enable
 
             if ( empty( $post_ids ) ) {
                 break;
@@ -538,6 +542,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
         global $wpdb;
         $ids_placeholders = implode( ', ', array_fill( 0, count( $post_ids ), '%d' ) );
 
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table names come from $wpdb; IN () lists are generated %d/%s placeholders; the column name is allowlisted; all values are prepared.
         $records = $wpdb->get_results( $wpdb->prepare(
             "SELECT tr.object_id, t.term_id, t.slug, t.name, tt.parent
              FROM {$wpdb->term_relationships} tr
@@ -547,6 +552,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
              AND tr.object_id IN ({$ids_placeholders})",
             array_merge( [ $taxonomy ], $post_ids )
         ), ARRAY_A );
+        // phpcs:enable
 
         if ( empty( $records ) ) {
             return [];
@@ -579,6 +585,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
         global $wpdb;
         $ids_placeholders = implode( ', ', array_fill( 0, count( $post_ids ), '%d' ) );
 
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table names come from $wpdb; IN () lists are generated %d/%s placeholders; the column name is allowlisted; all values are prepared.
         $records = $wpdb->get_results( $wpdb->prepare(
             "SELECT post_id, meta_value
              FROM {$wpdb->postmeta}
@@ -586,6 +593,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
              AND post_id IN ({$ids_placeholders})",
             array_merge( [ $meta_key ], $post_ids )
         ), ARRAY_A );
+        // phpcs:enable
 
         if ( empty( $records ) ) {
             return [];
@@ -635,12 +643,14 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
         global $wpdb;
         $ids_placeholders = implode( ', ', array_fill( 0, count( $post_ids ), '%d' ) );
 
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table names come from $wpdb; IN () lists are generated %d/%s placeholders; the column name is allowlisted; all values are prepared.
         $records = $wpdb->get_results( $wpdb->prepare(
             "SELECT ID, {$field} AS value
              FROM {$wpdb->posts}
              WHERE ID IN ({$ids_placeholders})",
             $post_ids
         ), ARRAY_A );
+        // phpcs:enable
 
         if ( empty( $records ) ) {
             return [];
@@ -763,7 +773,9 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
                 return [];
         }
 
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table names come from $wpdb; IN () lists are generated %d/%s placeholders; the column name is allowlisted; all values are prepared.
         $records = $wpdb->get_results( $wpdb->prepare( $sql, $ids ), ARRAY_A );
+        // phpcs:enable
 
         $map = [];
         foreach ( (array) $records as $r ) {
@@ -827,6 +839,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
         global $wpdb;
         $ids_placeholders = implode( ', ', array_fill( 0, count( $post_ids ), '%d' ) );
 
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table names come from $wpdb; IN () lists are generated %d/%s placeholders; the column name is allowlisted; all values are prepared.
         $records = $wpdb->get_results( $wpdb->prepare(
             "SELECT post_id, meta_value
              FROM {$wpdb->postmeta}
@@ -834,6 +847,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
              AND post_id IN ({$ids_placeholders})",
             array_merge( [ $meta_key ], $post_ids )
         ), ARRAY_A );
+        // phpcs:enable
 
         if ( empty( $records ) ) {
             return [];
@@ -1051,7 +1065,9 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
                     (object_id, object_type, facet_name, facet_source, facet_value, facet_display, facet_numeric, lab_l, lab_a, lab_b, term_id, parent_id, depth)
                     VALUES " . implode( ', ', $value_clauses );
 
+            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table names come from $wpdb; IN () lists are generated %d/%s placeholders; the column name is allowlisted; all values are prepared.
             $wpdb->query( $wpdb->prepare( $sql, $params ) );
+            // phpcs:enable
         }
 
         $this->bump_index_version();
@@ -1150,12 +1166,14 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
         global $wpdb;
         $table = $wpdb->prefix . Activator::TABLE;
 
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table names come from $wpdb; IN () lists are generated %d/%s placeholders; the column name is allowlisted; all values are prepared.
         $wpdb->query( $wpdb->prepare(
             "DELETE i FROM {$table} i
              INNER JOIN {$wpdb->posts} p ON p.ID = i.object_id
              WHERE i.object_type = 'post' AND p.post_type = %s",
             $post_type
         ) );
+        // phpcs:enable
         $this->bump_index_version();
     }
 
@@ -1232,10 +1250,12 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
         $types      = $this->scan_types();
         $types_in   = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
 
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table names come from $wpdb; IN () lists are generated %d/%s placeholders; the column name is allowlisted; all values are prepared.
         $total = (int) $wpdb->get_var( $wpdb->prepare(
             "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_status = 'publish' AND post_type IN ({$types_in})",
             $types
         ) );
+        // phpcs:enable
 
         $chunks = $total > 0 ? (int) ceil( $total / $chunk_size ) : 0;
         $job_id = wp_generate_uuid4();
@@ -1246,7 +1266,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
 
         // Reset the index — same contract as synchronous bulk_reindex_all.
         $table = $wpdb->prefix . Activator::TABLE;
-        $wpdb->query( "TRUNCATE TABLE {$table}" );
+        $wpdb->query( $wpdb->prepare( 'TRUNCATE TABLE %i', $table ) );
         $this->bump_index_version();
 
         update_option( self::BACKGROUND_STATE_OPTION, [
@@ -1298,10 +1318,12 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
 
         $chunk_size = max( 50, min( 2000, $chunk_size ) );
         $types_in   = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table names come from $wpdb; IN () lists are generated %d/%s placeholders; the column name is allowlisted; all values are prepared.
         $total      = (int) $wpdb->get_var( $wpdb->prepare(
             "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_status = 'publish' AND post_type IN ({$types_in})",
             $types
         ) );
+        // phpcs:enable
 
         $chunks = $total > 0 ? (int) ceil( $total / $chunk_size ) : 0;
         $job_id = wp_generate_uuid4();
@@ -1362,6 +1384,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
         $types_in   = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
 
         $params  = array_merge( $types, [ $last_id, $chunk_size ] );
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table names come from $wpdb; IN () lists are generated %d/%s placeholders; the column name is allowlisted; all values are prepared.
         $post_ids = $wpdb->get_col( $wpdb->prepare(
             "SELECT ID FROM {$wpdb->posts}
              WHERE post_status = 'publish' AND post_type IN ({$types_in}) AND ID > %d
@@ -1369,6 +1392,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
              LIMIT %d",
             $params
         ) );
+        // phpcs:enable
 
         if ( empty( $post_ids ) ) {
             // No more work — mark finished.

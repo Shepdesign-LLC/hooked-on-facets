@@ -45,12 +45,15 @@ final class IndexerStats {
 
         $per_facet = [];
         $raw       = $wpdb->get_results(
-            "SELECT facet_name AS name,
-                    COUNT(*) AS rows_n,
-                    COUNT(DISTINCT facet_value) AS values_n,
-                    COUNT(DISTINCT object_id) AS objects_n
-             FROM {$table}
-             GROUP BY facet_name",
+            $wpdb->prepare(
+                'SELECT facet_name AS name,
+                        COUNT(*) AS rows_n,
+                        COUNT(DISTINCT facet_value) AS values_n,
+                        COUNT(DISTINCT object_id) AS objects_n
+                 FROM %i
+                 GROUP BY facet_name',
+                $table
+            ),
             ARRAY_A
         );
         foreach ( (array) $raw as $r ) {
@@ -62,11 +65,15 @@ final class IndexerStats {
         }
 
         $dominant = self::dominant_post_types( (array) $wpdb->get_results(
-            "SELECT i.facet_name AS facet, p.post_type AS post_type, COUNT(DISTINCT i.object_id) AS n
-             FROM {$table} i
-             INNER JOIN {$wpdb->posts} p ON p.ID = i.object_id
-             WHERE i.object_type = 'post'
-             GROUP BY i.facet_name, p.post_type",
+            $wpdb->prepare(
+                "SELECT i.facet_name AS facet, p.post_type AS post_type, COUNT(DISTINCT i.object_id) AS n
+                 FROM %i i
+                 INNER JOIN %i p ON p.ID = i.object_id
+                 WHERE i.object_type = 'post'
+                 GROUP BY i.facet_name, p.post_type",
+                $table,
+                $wpdb->posts
+            ),
             ARRAY_A
         ) );
 
@@ -88,7 +95,7 @@ final class IndexerStats {
         }
 
         $totals = (array) $wpdb->get_row(
-            "SELECT COUNT(*) AS rows_n, COUNT(DISTINCT object_id) AS objects_n FROM {$table}",
+            $wpdb->prepare( 'SELECT COUNT(*) AS rows_n, COUNT(DISTINCT object_id) AS objects_n FROM %i', $table ),
             ARRAY_A
         );
 
@@ -183,12 +190,14 @@ final class IndexerStats {
 
         $placeholders = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
         $counts       = [];
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name comes from $wpdb; the IN () list is generated %d/%s placeholders; all values are passed to prepare().
         $raw          = $wpdb->get_results( $wpdb->prepare(
             "SELECT post_type AS type, COUNT(*) AS n FROM {$wpdb->posts}
              WHERE post_status = 'publish' AND post_type IN ({$placeholders})
              GROUP BY post_type",
             $types
         ), ARRAY_A );
+        // phpcs:enable
         foreach ( (array) $raw as $r ) {
             $counts[ (string) $r['type'] ] = (int) $r['n'];
         }

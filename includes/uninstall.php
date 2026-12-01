@@ -55,7 +55,7 @@ function hof_uninstall_cleanup_current_site(): void {
 
     // Drop the flat index table.
     $table = $wpdb->prefix . 'hof_index';
-    $wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+    $wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange -- uninstall removes the plugin's own table.
 
     // Remove plugin options.
     foreach ( [ 'hof_facets', 'hof_db_version', 'hof_uninstall_remove_data', 'hof_background_reindex_state' ] as $option ) {

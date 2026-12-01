@@ -138,8 +138,10 @@ final class SlugMapper implements SlugMapperInterface {
         // collision suffixes deterministic across requests for the values
         // actually returned.
         $values = $wpdb->get_col( $wpdb->prepare(
-            "SELECT DISTINCT facet_value FROM {$table} WHERE facet_name = %s ORDER BY facet_value LIMIT " . ( $cap + 1 ),
-            $facet_name
+            'SELECT DISTINCT facet_value FROM %i WHERE facet_name = %s ORDER BY facet_value LIMIT %d',
+            $table,
+            $facet_name,
+            $cap + 1
         ) );
 
         if ( count( $values ) > $cap ) {

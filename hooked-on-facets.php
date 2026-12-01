@@ -126,19 +126,12 @@ add_action( 'wp_initialize_site', [ \HookedOnFacets\Activator::class, 'install_n
 |--------------------------------------------------------------------------
 | Boot
 |--------------------------------------------------------------------------
-| `init` priority 0 — text domain loads before any service registers strings.
+| Translations: WordPress loads them on demand from translate.wordpress.org
+| (just-in-time loading, WP 4.6+), so there is no load_plugin_textdomain().
 | `plugins_loaded` priority 5 — the Plugin container resolves and boots core
 | services (Indexer, then QueryHook, REST, admin as each lands) before most
 | third-party plugin hooks fire at the default priority 10.
 */
-add_action( 'init', static function (): void {
-    load_plugin_textdomain(
-        'hooked-on-facets',
-        false,
-        dirname( HOF_PLUGIN_BASENAME ) . '/languages'
-    );
-}, 0 );
-
 add_action( 'plugins_loaded', static function (): void {
     // Auto-run dbDelta if the installed schema version is older than the
     // constant — covers in-place upgrades that don't re-trigger the
