@@ -231,3 +231,42 @@ describe('storefront defaults', () => {
         expect(facetsCss).not.toMatch(/\b0\.5px\b/);
     });
 });
+
+describe('option rows under theme widget CSS', () => {
+    // Classic and WooCommerce themes style sidebar lists with selectors like
+    // `.widget ul li` (0,1,2), which outrank a bare `.hof-facet-option`
+    // (0,1,0). The row then falls back to block: the checkbox sits on its own
+    // line above its name, as in the 1.2 WordPress.org screenshots.
+    let themeEl;
+
+    beforeEach(() => {
+        themeEl = document.createElement('style');
+        themeEl.textContent = `
+            .widget ul li { display: block; padding: 0; margin: 0 0 1em; }
+            .widget ul { display: block; margin: 0 0 1em 1.5em; }
+        `;
+        document.head.appendChild(themeEl);
+        document.body.innerHTML = `
+            <div class="widget"><div class="hof-facet hof-facet-checkbox">
+                <ul class="hof-facet-options">
+                    <li class="hof-facet-option"><label><input type="checkbox"></label><span class="hof-facet-name">Alder</span><span class="hof-facet-count">5</span></li>
+                </ul>
+            </div></div>`;
+    });
+
+    afterEach(() => themeEl.remove());
+
+    it('keeps the checkbox, name and count on one flex row', () => {
+        const row = document.querySelector('.hof-facet-option');
+        expect(getComputedStyle(row).display).toBe('flex');
+        // (jsdom can't expand a padding shorthand that holds var(), so the
+        // margin stands in for "the theme's box rules lost".)
+        expect(getComputedStyle(row).marginBottom).toBe('0px');
+    });
+
+    it('keeps the option list a flex column', () => {
+        const list = document.querySelector('.hof-facet-options');
+        expect(getComputedStyle(list).display).toBe('flex');
+        expect(getComputedStyle(list).marginLeft).toBe('-10px');
+    });
+});
