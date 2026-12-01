@@ -23,6 +23,22 @@ major version. Each version links to its full GitHub release notes.
   activation. What it removes is unchanged.
 - A site still on Pro 1.3 or older sees "Update Hooked on Facets Pro" on the
   License screen instead of the Freemius links.
+- **Storefront checkboxes and radios are drawn by the plugin**, not the browser:
+  a rounded box that fills with the brand color and pops a check in, the same
+  on every OS and theme. They stay real inputs, so keyboard use, forms and
+  screen readers work as before. New tokens: `--hof-control-radius`,
+  `--hof-control-border`, `--hof-control-border-w`, `--hof-control-bg` and
+  `--hof-control-mark`. Checkboxes, radios and name links get the brand focus
+  ring, and motion is off under reduced-motion settings.
+- The category tree's expand arrow is a drawn chevron, and leaf rows line up
+  with their siblings' checkboxes.
+
+### Fixed
+
+- Checkbox and radio rows no longer break apart in themes that style sidebar
+  lists (`.widget ul li { display: block }`), which put the checkbox on its
+  own line above its name. The category tree no longer picks up the theme's
+  list indent.
 
 ### Documentation
 
