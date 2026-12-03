@@ -11,6 +11,7 @@
 // stops debounced typing from being clobbered.
 
 import { patchButtons } from './buttons.js';
+import DOMPurify from 'dompurify';
 
 let inflight = null;
 
@@ -134,7 +135,7 @@ function swapFacets(doc) {
             return;
         }
 
-        current.innerHTML = incomingEl.innerHTML;
+        current.innerHTML = DOMPurify.sanitize(incomingEl.innerHTML);
     });
 }
 
@@ -238,7 +239,7 @@ function swapResults(doc) {
     const incoming = doc.querySelector('.hof-results');
     const current = document.querySelector('.hof-results');
     if (incoming && current) {
-        current.innerHTML = incoming.innerHTML;
+        current.innerHTML = DOMPurify.sanitize(incoming.innerHTML);
     }
 }
 
