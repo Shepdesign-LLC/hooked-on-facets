@@ -9,6 +9,8 @@
 //   checkbox — each press toggles that value.
 //   radio    — one value at a time; pressing the selected one clears it.
 
+import DOMPurify from 'dompurify';
+
 export const BUTTON_SELECTOR = '.hof-btn[data-value]';
 
 /**
@@ -49,7 +51,7 @@ export function patchButtons(current, incoming) {
     const wrap = current.querySelector('.hof-facet__buttons');
     const nextWrap = incoming.querySelector('.hof-facet__buttons');
     if (!wrap || !nextWrap) {
-        current.innerHTML = incoming.innerHTML;
+        current.innerHTML = DOMPurify.sanitize(incoming.innerHTML);
         return;
     }
 
