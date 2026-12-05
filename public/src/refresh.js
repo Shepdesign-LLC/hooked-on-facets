@@ -84,7 +84,7 @@ function swapActiveFilters(doc) {
 
     // Replace innerHTML AND mirror the `hidden` attribute so the block
     // collapses when no filters are active.
-    current.innerHTML = incoming.innerHTML;
+    current.innerHTML = DOMPurify.sanitize(incoming.innerHTML);
     if (incoming.hasAttribute('hidden')) current.setAttribute('hidden', '');
     else                                  current.removeAttribute('hidden');
 }
