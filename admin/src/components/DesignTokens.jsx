@@ -27,7 +27,8 @@ const DOCS_URL = 'https://hookedonfacets.com/docs/design-tokens/';
 // Static text only. The facet slug is the one part that varies, and it is
 // reduced to [a-z0-9_-] before it gets here.
 function previewMarkup(slug) {
-    const cls = `hof-facet--${slug}`;
+    const safeSlug = String(slug).replace(/[^a-z0-9_-]/gi, '');
+    const cls = `hof-facet--${safeSlug}`;
     return `
 <div class="hof-facet hof-facet-checkbox ${cls}">
   <fieldset class="hof-facet-fieldset">
