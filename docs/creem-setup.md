@@ -12,7 +12,7 @@ Three pieces work together:
 
 Do everything in **test mode** first (Parts 1–6), then switch to live (Part 7). Test mode uses fake cards and keeps its data apart from live.
 
-You need core **1.6.0+** and Pro **1.4.0+**.
+You need core **2.0.0+** and Pro **1.4.0+**.
 
 Dashboards change their wording now and then. If a button is named slightly differently, pick the closest match. The values you copy are what matter.
 
@@ -172,7 +172,7 @@ The license server needs this token to hand licensed sites the Pro ZIP from the 
 
 ## Part 6. Test the whole flow on a staging site
 
-1. Install core 1.6.0+ and Pro 1.4.0+ on a staging site (Local, for example).
+1. Install core 2.0.0+ and Pro 1.4.0+ on a staging site (Local, for example).
 2. **Only if** your Vercel domain differs from `shepdesign-license-server.vercel.app`, open the staging site's `wp-config.php` and add this line above `/* That's all, stop editing! */`, with your domain:
 
    ```php

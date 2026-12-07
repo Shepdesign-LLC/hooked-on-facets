@@ -124,7 +124,7 @@ for need in hooked-on-facets.php readme.txt vendor src includes public admin int
             includes/uninstall.php; do
   if [ ! -e "$VERIFY/$SLUG/$need" ]; then echo "VERIFY FAIL: missing runtime: $need" >&2; fail=1; fi
 done
-# The Freemius SDK was removed in 1.6.0 (Pro licenses through Creem).
+# The Freemius SDK was removed in 2.0.0 (Pro licenses through Creem).
 for gone in freemius includes/freemius.php; do
   if [ -e "$VERIFY/$SLUG/$gone" ]; then echo "VERIFY FAIL: removed Freemius code shipped: $gone" >&2; fail=1; fi
 done
