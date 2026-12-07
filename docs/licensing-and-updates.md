@@ -51,7 +51,7 @@ Follow [Set up hooked on facets Pro in Creem](creem-setup.md) step by step. In s
 
 ## Notes
 
-- Before 1.6.0 the free plugin bundled the Freemius SDK and Pro 1.3 licensed through it. Both are gone. On core 1.6.0, a site still on Pro 1.3 sees "Update Hooked on Facets Pro" on the License screen.
+- Before 2.0.0 the free plugin bundled the Freemius SDK and Pro 1.3 licensed through it. Both are gone. On core 2.0.0+, a site still on Pro 1.3 sees "Update Hooked on Facets Pro" on the License screen.
 - There is no root `uninstall.php`. Data cleanup is `hof_uninstall()`, registered as the uninstall hook on activation.
 
 See the [Launch Checklist](launch-checklist.md) for the full runway.
