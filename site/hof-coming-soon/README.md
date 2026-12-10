@@ -3,7 +3,9 @@
 A throwaway WordPress plugin for `hookedonfacets.com` while the real site is built.
 
 - `/` shows one bento-style homepage with a beta sign-up form.
-- `/privacy/` (or `/privacy-policy/`) shows the privacy policy. Every other inner URL redirects to `/`.
+- `/privacy/` (or `/privacy-policy/`) shows the privacy policy.
+- `/buy/` (or `/pro/`) sends buyers to the Pro checkout on Creem, once it's set (see Selling Pro).
+- Every other inner URL redirects to `/`.
 - Logged-in administrators see the normal site, so you can build behind it.
 - Deactivate the plugin to go live. Nothing else to undo.
 - The page sends `noindex`, so search engines skip the stand-in.
@@ -46,6 +48,21 @@ phrase for it on Pexels. Record every photo's source in `assets/products/CREDITS
 
 The admin screenshots in `assets/screens/` are cropped from `.wordpress-org/screenshot-1.png`
 and `screenshot-2.png`.
+
+## Selling Pro
+
+Add the Creem product's share link to `wp-config.php` (test mode first, then the live one):
+
+```php
+define( 'HOF_SOON_PRO_BUY_URL', 'https://...' ); // the product's share link in Creem
+define( 'HOF_SOON_PRO_PRICE',   '$49 a year' ); // optional, shown next to the button
+```
+
+With the link set, the homepage shows a **Buy Pro** tile above the closing line, and
+`/buy/` (or `/pro/`) sends anyone, admins included, straight to Creem's checkout. Creem
+shows the license key on its confirmation page and in the receipt, the same key the Pro
+add-on activates on **Hooked on Facets → License**. Without the link, the tile is hidden
+and `/buy/` redirects home. Only `https` links are accepted.
 
 ## Privacy policy
 

@@ -27,8 +27,9 @@ if ( ! function_exists( 'hof_soon_is_home_request' ) ) {
 
 if ( ! function_exists( 'hof_soon_page_for' ) ) {
 	/**
-	 * Which stand-in page a request gets: 'home', 'privacy', or null (redirect home).
-	 * /privacy and /privacy-policy both serve the policy, with or without a trailing slash.
+	 * Which stand-in page a request gets: 'home', 'privacy', 'buy', or null (redirect home).
+	 * /privacy and /privacy-policy both serve the policy, /buy and /pro both start the Pro
+	 * checkout, with or without a trailing slash.
 	 */
 	function hof_soon_page_for( string $request_uri, string $home_path = '/' ): ?string {
 		if ( hof_soon_is_home_request( $request_uri, $home_path ) ) {
@@ -36,7 +37,10 @@ if ( ! function_exists( 'hof_soon_page_for' ) ) {
 		}
 		$path = strtolower( '/' . trim( (string) parse_url( $request_uri, PHP_URL_PATH ), '/' ) );
 		$home = rtrim( '/' . trim( $home_path, '/' ), '/' );
-		return in_array( $path, array( $home . '/privacy', $home . '/privacy-policy' ), true ) ? 'privacy' : null;
+		if ( in_array( $path, array( $home . '/privacy', $home . '/privacy-policy' ), true ) ) {
+			return 'privacy';
+		}
+		return in_array( $path, array( $home . '/buy', $home . '/pro' ), true ) ? 'buy' : null;
 	}
 }
 
@@ -124,5 +128,23 @@ if ( ! function_exists( 'hof_soon_bento_credentials_from' ) ) {
 			),
 			'Bento SDK plugin'
 		);
+	}
+}
+
+if ( ! function_exists( 'hof_soon_clean_buy_url' ) ) {
+	/**
+	 * The Pro checkout link (a Creem product's share link, test or live), or null when it
+	 * isn't an absolute https URL. Null keeps the Buy Pro tile and /buy/ switched off.
+	 */
+	function hof_soon_clean_buy_url( string $raw ): ?string {
+		$url   = trim( $raw );
+		$parts = parse_url( $url );
+		if ( ! is_array( $parts ) || 'https' !== strtolower( $parts['scheme'] ?? '' ) || '' === ( $parts['host'] ?? '' ) ) {
+			return null;
+		}
+		if ( isset( $parts['user'] ) || isset( $parts['pass'] ) || preg_match( '/[\s<>"\']/', $url ) ) {
+			return null;
+		}
+		return $url;
 	}
 }

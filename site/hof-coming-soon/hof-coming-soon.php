@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: hooked on facets — coming soon
- * Description: Serves one placeholder homepage with a Bento sign-up form, plus a privacy policy at /privacy/, while the real site is built. Every other front-end URL redirects home. Admins see the normal site. Deactivate to go live.
- * Version:     0.3.0
+ * Description: Serves one placeholder homepage with a Bento sign-up form and a Buy Pro tile, a privacy policy at /privacy/ and a Pro checkout link at /buy/, while the real site is built. Every other front-end URL redirects home. Admins see the normal site. Deactivate to go live.
+ * Version:     0.4.0
  * Requires PHP: 8.0
  * License:     GPL-2.0-or-later
  *
@@ -14,6 +14,12 @@
  *   define( 'HOF_SOON_BENTO_SECRET_KEY',      '...' );
  *   define( 'HOF_SOON_BENTO_TAGS',            'hof-beta' ); // optional, comma separated
  *   define( 'HOF_SOON_PRIVACY_EMAIL',         'privacy@hookedonfacets.com' ); // optional
+ *
+ * Selling Pro: the Creem product's share link (test or live). Without it the Buy Pro
+ * tile is hidden and /buy/ redirects home.
+ *
+ *   define( 'HOF_SOON_PRO_BUY_URL',   'https://...' ); // the product's share link in Creem
+ *   define( 'HOF_SOON_PRO_PRICE',     '$49 a year' ); // optional, shown on the tile
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -34,6 +40,17 @@ function hof_soon_gate(): void {
 		return;
 	}
 	$page = hof_soon_page_for( $_SERVER['REQUEST_URI'] ?? '/', (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) );
+	if ( 'buy' === $page ) {
+		// Everyone, admins included: /buy/ is the checkout link the Pro add-on and emails can point at.
+		$buy_url = hof_soon_pro_buy_url();
+		nocache_headers();
+		if ( null === $buy_url ) {
+			wp_safe_redirect( home_url( '/' ), 302 );
+		} else {
+			wp_redirect( $buy_url, 302 ); // phpcs:ignore WordPress.Security.SafeRedirect -- the checkout host is set in wp-config.php
+		}
+		exit;
+	}
 	if ( current_user_can( 'manage_options' ) ) {
 		// You, building the real site. Still show the policy until a real page claims /privacy/.
 		if ( 'privacy' !== $page || ! is_404() ) {
@@ -51,7 +68,14 @@ function hof_soon_gate(): void {
 	header( 'Content-Type: text/html; charset=utf-8' );
 	echo 'privacy' === $page // phpcs:ignore WordPress.Security.EscapeOutput -- escaped inside the templates
 		? hof_soon_render( 'privacy', array( 'contact_email' => hof_soon_privacy_email() ) )
-		: hof_soon_render( 'page', array( 'endpoint_url' => rest_url( 'hof-soon/v1/subscribe' ) ) );
+		: hof_soon_render(
+			'page',
+			array(
+				'endpoint_url' => rest_url( 'hof-soon/v1/subscribe' ),
+				'pro_buy_url'  => null === hof_soon_pro_buy_url() ? '' : home_url( '/buy/' ),
+				'pro_price'    => hof_soon_pro_price(),
+			)
+		);
 	exit;
 }
 
@@ -68,6 +92,16 @@ add_filter(
 function hof_soon_privacy_email(): string {
 	$email = defined( 'HOF_SOON_PRIVACY_EMAIL' ) ? hof_soon_clean_email( (string) HOF_SOON_PRIVACY_EMAIL ) : null;
 	return $email ?? 'privacy@hookedonfacets.com';
+}
+
+/** The Creem checkout link for Pro, from HOF_SOON_PRO_BUY_URL, or null when unset or not https. */
+function hof_soon_pro_buy_url(): ?string {
+	return defined( 'HOF_SOON_PRO_BUY_URL' ) ? hof_soon_clean_buy_url( (string) HOF_SOON_PRO_BUY_URL ) : null;
+}
+
+/** The price line on the Buy Pro tile, from HOF_SOON_PRO_PRICE. Empty shows no price. */
+function hof_soon_pro_price(): string {
+	return defined( 'HOF_SOON_PRO_PRICE' ) ? hof_soon_clean_name( (string) HOF_SOON_PRO_PRICE ) : '';
 }
 
 /**
