@@ -30,6 +30,18 @@ $eq( hof_soon_page_for( '/pricing/' ), null, 'route inner page redirects' );
 $eq( hof_soon_page_for( '/blog/privacy/', '/blog/' ), 'privacy', 'route privacy under subdir' );
 $eq( hof_soon_page_for( '/privacy/', '/blog/' ), null, 'route privacy outside subdir redirects' );
 
+$eq( hof_soon_page_for( '/buy/' ), 'buy', 'route buy' );
+$eq( hof_soon_page_for( '/Pro' ), 'buy', 'route pro alias, any case, no slash' );
+$eq( hof_soon_page_for( '/buy/now' ), null, 'route buy sub-path redirects' );
+$eq( hof_soon_page_for( '/blog/buy/', '/blog/' ), 'buy', 'route buy under subdir' );
+
+$eq( hof_soon_clean_buy_url( ' https://www.creem.io/test/payment/prod_abc ' ), 'https://www.creem.io/test/payment/prod_abc', 'buy url trimmed' );
+$eq( hof_soon_clean_buy_url( 'http://www.creem.io/payment/prod_abc' ), null, 'buy url must be https' );
+$eq( hof_soon_clean_buy_url( 'javascript:alert(1)' ), null, 'buy url rejects scripts' );
+$eq( hof_soon_clean_buy_url( '' ), null, 'buy url empty is off' );
+$eq( hof_soon_clean_buy_url( 'https://user:pw@creem.io/x' ), null, 'buy url rejects credentials' );
+$eq( hof_soon_clean_buy_url( 'https://creem.io/x"><b>' ), null, 'buy url rejects markup' );
+
 $eq( hof_soon_bento_payload( 'a@b.co' ), array( 'subscribers' => array( array( 'email' => 'a@b.co' ) ) ), 'payload bare' );
 $eq( hof_soon_bento_payload( 'a@b.co', ' hof-beta ' )['subscribers'][0]['tags'], 'hof-beta', 'payload tags' );
 

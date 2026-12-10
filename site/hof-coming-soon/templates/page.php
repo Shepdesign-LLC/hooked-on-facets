@@ -115,10 +115,17 @@ input[type=range]:focus-visible{outline:2px solid var(--purple);outline-offset:4
 .shot img{width:100%;height:auto;border-radius:var(--r-md);border:1px solid var(--ink-200);background:var(--white)}
 .shot figcaption h3{font-size:18px;font-weight:500;letter-spacing:-.015em;margin-bottom:4px}
 .shot figcaption p{font-size:14px;line-height:1.5;color:var(--ink-700)}
+.pro{grid-column:span 12;display:flex;flex-wrap:wrap;gap:20px 32px;align-items:center;justify-content:space-between;background:var(--white)}
+.pro .lede{margin-bottom:0}
+.pro .buy{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.pro .amount{font-size:15px;font-weight:500;font-variant-numeric:tabular-nums}
+.btn{display:inline-block;font-size:15px;font-weight:500;padding:13px 18px;border-radius:var(--r-md);background:var(--coral);color:#fff;text-decoration:none}
+.btn:hover{background:var(--purple)}
+.btn:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
 .closing{grid-column:span 12;display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between}
 .closing .cta{margin-top:0}
 .feat code{font-family:var(--mono);font-size:.88em;background:var(--white);border:1px solid var(--ink-200);border-radius:4px;padding:1px 5px}
-@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}.hero,.signup,.feat,.builders,.wide,.shot,.closing{grid-column:auto;grid-row:auto}.shop{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}.hero,.signup,.feat,.builders,.wide,.shot,.pro,.closing{grid-column:auto;grid-row:auto}.shop{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -180,6 +187,22 @@ input[type=range]:focus-visible{outline:2px solid var(--purple);outline-offset:4
       <span class="pill">Bricks</span><span class="pill">Elementor</span><span class="pill">Breakdance</span>
       <span class="pill">Oxygen</span><span class="pill">Gutenberg</span><span class="pill">WooCommerce</span>
     </section>
+
+<?php if ( '' !== ( $pro_buy_url ?? '' ) ) : ?>
+    <section class="tile pro" id="pro" aria-labelledby="pro-title">
+      <div>
+        <p class="eyebrow">Hooked on Facets Pro</p>
+        <h2 class="sec" id="pro-title">Want the signature facets?</h2>
+        <p class="lede">Ask, Visual DNA, the swipe deck, spin-the-wheel, the intersection matrix and the saved comparison bin, in one add-on. Your license key arrives at checkout and unlocks updates.</p>
+      </div>
+      <div class="buy">
+<?php if ( '' !== ( $pro_price ?? '' ) ) : ?>
+        <span class="amount"><?php echo esc_html( $pro_price ); ?></span>
+<?php endif; ?>
+        <a class="btn" href="<?php echo esc_url( $pro_buy_url ); ?>">Buy Pro</a>
+      </div>
+    </section>
+<?php endif; ?>
 
     <section class="tile closing" aria-labelledby="ready">
       <h2 class="sec" id="ready">Ready to make your shop easier to browse?</h2>
