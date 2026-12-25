@@ -135,11 +135,11 @@ export const savePostTypes = (indexed) =>
         body: JSON.stringify({ indexed }),
     });
 
-// Design tokens: values, site CSS and its scope, stored in the hof_tokens option.
-export const saveTokens = ({ tokens, custom_css, scope, facet }) =>
+// Design tokens, stored in the hof_tokens option.
+export const saveTokens = ({ tokens }) =>
     request('tokens', {
         method: 'PUT',
-        body: JSON.stringify({ tokens, custom_css, scope, facet }),
+        body: JSON.stringify({ tokens }),
     });
 
 // The Pro add-on's license state. Pro 1.4+ reports `provider: 'creem'` with

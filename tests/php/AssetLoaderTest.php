@@ -102,4 +102,40 @@ final class AssetLoaderTest extends TestCase {
             self::assertStringEndsWith( 'window.hofPublic.shop = ' . json_encode( $shop ) . ';', $this->before );
         }
     }
+
+    /** Nothing prints a style tag of its own: WordPress does, where the page wants its styles. */
+    public function test_the_tokens_are_enqueued_after_the_stylesheets(): void {
+        $styles = [];
+        Functions\when( 'wp_register_style' )->alias( static function ( $handle, $src ) use ( &$styles ) {
+            $styles[] = [ 'registered', $handle, $src ];
+            return true;
+        } );
+        Functions\when( 'wp_add_inline_style' )->alias( static function ( $handle, $css ) use ( &$styles ) {
+            $styles[] = [ 'inline', $handle, $css ];
+            return true;
+        } );
+        Functions\when( 'wp_enqueue_style' )->alias( static function ( $handle ) use ( &$styles ) {
+            $styles[] = [ 'enqueued', $handle ];
+        } );
+        Functions\when( 'get_option' )->justReturn( [ 'tokens' => [ '--hof-primary' => '#112233' ] ] );
+        Monkey\Filters\expectApplied( 'hof_public_css_tokens' )->andReturnUsing(
+            static fn( array $tokens ) => [ '--hof-primary' => $tokens['--hof-primary'], '--hof-x"' => 'red}</style>', '--hof-empty' => '' ]
+        );
+
+        $loader = new AssetLoader();
+        $loader->register_hooks();
+        self::assertGreaterThan(
+            Monkey\Actions\has( 'wp_enqueue_scripts', [ $loader, 'enqueue' ] ),
+            Monkey\Actions\has( 'wp_enqueue_scripts', [ $loader, 'add_tokens' ] ),
+            'Of two rules that are as strong, the later one wins.'
+        );
+
+        $this->expectOutputString( '' );
+        $loader->add_tokens();
+        self::assertSame( [
+            [ 'registered', 'hof-tokens', false ],
+            [ 'inline', 'hof-tokens', '.hof-facet, .hof-results, .hof-active-filters { --hof-primary: #112233; --hof-x: red/style; }' ],
+            [ 'enqueued', 'hof-tokens' ],
+        ], $styles );
+    }
 }

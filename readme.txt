@@ -9,15 +9,14 @@ Stable tag: 2.0.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Ultra-modern faceted search and filtering for WordPress + WooCommerce — sub-50ms filters on 100k+ products, with a no-code facet builder.
+Faceted search and filtering for WordPress and WooCommerce, with its own index for large catalogs and a no-code facet builder.
 
 == Description ==
 
 Hooked on Facets (HOF) is a faceted search and filtering plugin for WordPress and
-WooCommerce, built for speed at scale and a builder-first admin experience. The
-promise: **sub-50ms filter queries on 100k+ product catalogs**, paired with a
-no-code admin where a non-developer can define and place facets without touching
-template files.
+WooCommerce, built for large catalogs and a builder-first admin experience. Its own
+index answers the filters, and in its no-code admin a non-developer can define and
+place facets without touching template files.
 
 **Performance is the brand.** Filters resolve through a narrow-EAV index served by
 a MySQL `INTERSECT` engine with covering indexes — not live `WP_Query` meta lookups.
@@ -92,8 +91,8 @@ and Divi.
 = Why does it require MySQL 8.0.31+ / MariaDB 10.3+? =
 
 The resolver builds an `INTERSECT` chain of per-facet index scans, which is what
-delivers the sub-50ms performance at scale. The `INTERSECT` operator was added in
-MySQL 8.0.31 and has been in MariaDB since 10.3.
+keeps it fast in a large catalog. The `INTERSECT` operator was added in MySQL 8.0.31
+and has been in MariaDB since 10.3.
 
 = Does this plugin contact any external service? =
 

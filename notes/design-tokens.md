@@ -1,6 +1,6 @@
 # Design tokens
 
-**Sources:** `src/Design/DesignTokens.php`, `src/Design/CssValue.php`,
+**Sources:** `src/Design/DesignTokens.php`, `src/Design/CssValue.php`, `src/Design/CustomCssMove.php`,
 `src/Design/brand-tokens.json`, `src/Frontend/AssetLoader.php`, `src/Frontend/BlockRegistrar.php`,
 `public/src/styles/facets.css`, `public/src/on-dark.js`, `admin/src/components/DesignTokens.jsx`,
 `admin/src/lib/tokens.js`, `admin/src/styles/tokens.css`, `admin/src/styles/admin.css`
@@ -9,10 +9,18 @@
 There are three layers:
 
 1. `facets.css` declares the `--hof-*` variables on `.hof-facet, .hof-results`.
-2. `AssetLoader` prints an inline block: `DesignTokens::defaults()` merged with the
+2. `AssetLoader` enqueues inline styles (`hof-tokens`): `DesignTokens::defaults()` merged with the
    saved overrides from the `hof_tokens` option, then the `hof_public_css_tokens`
    filter. It wins over the stylesheet.
-3. Custom CSS from the Styles screen prints after the tokens, without its comments.
+3. The site's own CSS: its theme, or Additional CSS in WordPress.
+
+2.0.0 had a box for custom CSS on the Styles screen. WordPress.org takes no plugin that
+stores CSS someone types, so `CustomCssMove` adds what a site had saved to Additional CSS,
+once, and only then takes it out of `hof_tokens`.
+
+⚠️ A block theme prints Additional CSS inside `global-styles`, before `facets.css`. There
+the move puts `:root` in front of each selector, or the CSS would lose to rules of the
+plugin that are as strong.
 
 `brand-tokens.json` is the single source for brand values: "Reset to brand" in the
 admin and the colour defaults in `defaults()` both read it (#73).
@@ -23,9 +31,9 @@ unsaved draft, so opening another screen loses neither.
 A color token takes only a color and a size token only a size. The screen asks the browser
 (`CSS.supports()`) and says what is wrong at the field, before it sends anything. The server
 asks `CssValue`. While it refuses a value, `PUT /tokens` stores nothing: it answers with
-`saved: false` and the names in `rejected`. Otherwise it answers with what it stored, plus
-`css_changed` (it removed some CSS). A value is refused as a whole, also when it holds a
-character that no token value needs, as `#fff !important` does.
+`saved: false` and the names in `rejected`. Otherwise it answers with what it stored. A value
+is refused as a whole, also when it holds a character that no token value needs, as
+`#fff !important` does.
 
 ⚠️ `inherit`, `initial` and the like are neither a color nor a size here, although
 `CSS.supports()` says yes. In a variable they leave `var()` with nothing, so a background or a
@@ -36,12 +44,8 @@ around it.
 gets its missing `#` and a word that is no color gives way to the default. Tokens the screen
 doesn't show (a script can store them) are only checked for characters.
 
-⚠️ The preview strips comments before it scopes the CSS to one facet, as `public_css()`
-does. An apostrophe in a comment reads as an open string to `scopeCss()`, and every rule
-after it would lose its prefix.
-
-`MAX_CSS_BYTES`, what each token holds and which ones the admin follows (`ADMIN_TOKENS`,
-`inAdmin`) are written down twice, in `DesignTokens.php` and in `lib/tokens.js`.
+What each token holds and which ones the admin follows (`ADMIN_TOKENS`, `inAdmin`) are
+written down twice, in `DesignTokens.php` and in `lib/tokens.js`.
 
 ⚠️ A token change in the admin reaches the front end with no rebuild, because it's
 printed inline. Editing `facets.css` defaults alone changes nothing that the inline block

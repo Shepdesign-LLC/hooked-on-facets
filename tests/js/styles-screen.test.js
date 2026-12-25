@@ -28,11 +28,10 @@ const BRAND = {
     '--hof-radius-sm': '6px',
     '--hof-font-body': 'inherit',
 };
-const PAGE_LOAD = { tokens: { ...BRAND }, brand: BRAND, custom_css: '', scope: 'site', facet: '' };
-const FACETS = [{ name: 'brand', label: 'Brand' }, { name: 'color', label: 'Color' }];
+const PAGE_LOAD = { tokens: { ...BRAND }, brand: BRAND };
 
 // What PUT /tokens answers: the tokens as stored, plus what it refused.
-const answer = (sent, over = {}) => ({ ...PAGE_LOAD, ...sent, rejected: [], css_changed: false, saved: true, ...over });
+const answer = (sent, over = {}) => ({ ...PAGE_LOAD, ...sent, rejected: [], saved: true, ...over });
 
 let root;
 let host;
@@ -40,13 +39,13 @@ let app; // what App holds: { server, draft }
 
 // Stands in for App: it keeps the saved styles and the draft, and only mounts
 // the screen while it is open.
-function Host({ onScreen, stored = PAGE_LOAD, facets = FACETS }) {
-    const [server, setServer] = useState(stored);
+function Host({ onScreen }) {
+    const [server, setServer] = useState(PAGE_LOAD);
     const [draft, setDraft] = useState(null);
     app = { server, draft };
     if (!onScreen) return null;
     return createElement(DesignTokens, {
-        saved: server, draft, onDraft: setDraft, onSaved: setServer, facets,
+        saved: server, draft, onDraft: setDraft, onSaved: setServer,
     });
 }
 
@@ -54,11 +53,9 @@ const show = (onScreen) => act(async () => root.render(createElement(Host, { onS
 const $ = (sel) => host.querySelector(sel);
 const button = (text) => [...host.querySelectorAll('button')].find((b) => b.textContent.trim() === text);
 const field = (name) => $(`#hof-tk-${name}`);
-const cssBox = () => $('textarea.hof-tk-css');
 const click = (el) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
 const type = (el, value) => act(async () => {
-    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement;
-    Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(el, value);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, value);
     el.dispatchEvent(new Event('input', { bubbles: true }));
 });
 const leave = (el) => act(async () => { el.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
@@ -92,13 +89,11 @@ afterEach(async () => {
 describe('Styles: nothing is lost when you open another screen', () => {
     it('shows what was saved last after coming back, and the next save still carries it', async () => {
         await type(field('hof-primary'), '#ff0000');
-        await type(cssBox(), '.hof-facet { margin: 0; }');
         await click(button('Save styles'));
         await show(false);
         await show(true);
 
         expect(field('hof-primary').value).toBe('#ff0000');
-        expect(cssBox().value).toBe('.hof-facet { margin: 0; }');
 
         await type(field('hof-radius-sm'), '10px');
         await click(button('Save styles'));
@@ -106,15 +101,14 @@ describe('Styles: nothing is lost when you open another screen', () => {
         const second = saveTokens.mock.calls[1][0];
         expect(second.tokens['--hof-primary']).toBe('#ff0000');
         expect(second.tokens['--hof-radius-sm']).toBe('10px');
-        expect(second.custom_css).toBe('.hof-facet { margin: 0; }');
     });
 
     it('keeps edits that are not saved yet', async () => {
-        await type(cssBox(), '.hof-facet{gap:4px}');
+        await type(field('hof-primary'), '#ff0000');
         await show(false);
         await show(true);
 
-        expect(cssBox().value).toBe('.hof-facet{gap:4px}');
+        expect(field('hof-primary').value).toBe('#ff0000');
         expect(canSave()).toBe(true);
     });
 
@@ -126,54 +120,6 @@ describe('Styles: nothing is lost when you open another screen', () => {
 
         expect(app.draft).toBeNull();
         expect(canSave()).toBe(false);
-    });
-
-    it('does not call it a change when the scope is switched to a facet and back', async () => {
-        await click(button('This facet'));
-        await click(button('Site-wide'));
-
-        expect(app.draft).toBeNull();
-    });
-});
-
-describe('Styles: the facet your CSS is for', () => {
-    const open = (over, facets = FACETS) => act(async () => root.render(createElement(Host, {
-        key: 'another page load', onScreen: true, stored: { ...PAGE_LOAD, scope: 'facet', custom_css: '.b{gap:2px}', ...over }, facets,
-    })));
-    const box = () => field('facet');
-    const options = () => [...box().options].map((o) => o.textContent);
-    const choose = (value) => act(async () => {
-        box().value = value;
-        box().dispatchEvent(new Event('change', { bubbles: true }));
-    });
-
-    it('is shown as it was saved when that facet is gone, and choosing another one works', async () => {
-        await open({ facet: 'gone' }, [FACETS[0]]);
-        expect(box().selectedOptions[0].textContent).toBe('gone (no longer exists)');
-        expect(options()).toEqual(['gone (no longer exists)', 'Brand']);
-        expect(app.draft, 'opening the screen changes nothing').toBeNull();
-
-        await choose('brand');
-        expect($('[data-testid="tokens-css"]').textContent).toContain('.hof-facet--brand .b');
-        await click(button('Save styles'));
-        expect(saveTokens.mock.calls[0][0]).toMatchObject({ scope: 'facet', facet: 'brand' });
-        expect(options()).toEqual(['Brand']);
-    });
-
-    it('says that this CSS is in one place at a time, before you choose another', async () => {
-        const sentence = 'This CSS is in one place at a time. When you choose another, it moves there.';
-        expect($('#hof-tk-scope-help').textContent).toBe(sentence);
-
-        await open({ facet: 'brand' });
-        expect(document.getElementById(box().getAttribute('aria-describedby')).textContent).toBe(sentence);
-    });
-
-    it('is asked for while none is chosen', async () => {
-        await open({ facet: '' });
-        expect(options()).toEqual(['Pick a facet', 'Brand', 'Color']);
-
-        await open({ facet: '', custom_css: '' }, []);
-        expect(options()).toEqual(['No facets yet']);
     });
 });
 
@@ -350,7 +296,7 @@ describe('Styles: only colors are colors, and only sizes are sizes', () => {
     });
 
     it('saves nothing until every value is right, and takes you to the first that is not', async () => {
-        await type(cssBox(), '.a{color:red}');
+        await type(field('hof-primary'), '#ff0000');
         await type(field('hof-radius-sm'), '8');
         await leave(field('hof-radius-sm'));
         await type(field('hof-text'), 'bananas');
@@ -359,7 +305,7 @@ describe('Styles: only colors are colors, and only sizes are sizes', () => {
 
         expect(saveTokens).not.toHaveBeenCalled();
         expect(document.activeElement).toBe(field('hof-text'));
-        expect(app.draft.customCss).toBe('.a{color:red}');
+        expect(app.draft.tokens['--hof-primary']).toBe('#ff0000');
 
         await type(field('hof-text'), '#222222');
         await click(button('Save styles'));
@@ -374,17 +320,17 @@ describe('Styles: only colors are colors, and only sizes are sizes', () => {
 
 describe('Styles: what the server did not accept', () => {
     it('is marked at its field, and nothing counts as saved', async () => {
-        saveTokens.mockResolvedValueOnce({ ...PAGE_LOAD, saved: false, rejected: ['--hof-primary', '--hof-font-body'], css_changed: false });
+        saveTokens.mockResolvedValueOnce({ ...PAGE_LOAD, saved: false, rejected: ['--hof-primary', '--hof-font-body'] });
         await type(field('hof-primary'), 'var(--x)');
         await type(field('hof-font-body'), 'Georgia}');
-        await type(cssBox(), '.a{color:red}');
+        await type(field('hof-radius-sm'), '10px');
         await click(button('Save styles'));
 
         expect(says('hof-primary')).toMatch(/^That's not a color\./);
         expect(says('hof-font-body')).toBe('Your site can\'t use that. Use font names with commas between them, like Georgia, serif.');
         expect(document.activeElement).toBe(field('hof-primary'));
-        expect([field('hof-primary').value, cssBox().value]).toEqual(['var(--x)', '.a{color:red}']);
-        expect(app.server.custom_css).toBe('');
+        expect([field('hof-primary').value, field('hof-radius-sm').value]).toEqual(['var(--x)', '10px']);
+        expect(app.server.tokens['--hof-radius-sm']).toBe('6px');
         expect(canSave()).toBe(true);
         expect($('[role="status"]')).toBeNull();
 
@@ -392,27 +338,7 @@ describe('Styles: what the server did not accept', () => {
         await type(field('hof-font-body'), 'Georgia');
         expect([says('hof-primary'), says('hof-font-body')]).toEqual([null, null]);
         await click(button('Save styles'));
-        expect(app.server.custom_css).toBe('.a{color:red}');
-    });
-
-    it('says when CSS was removed, and puts the cleaned CSS in the box', async () => {
-        saveTokens.mockImplementation(async (sent) => answer({ ...sent, custom_css: '.a{color:red}' }, { css_changed: true }));
-        await type(cssBox(), '@import "x.css";.a{color:red}');
-        await click(button('Save styles'));
-
-        expect($('[role="alert"]').textContent)
-            .toBe('Saved. Some of your CSS was removed because it could load or run something. The box shows what was kept.');
-        expect(cssBox().value).toBe('.a{color:red}');
-        expect(canSave()).toBe(false);
-    });
-
-    it('keeps that message on screen while you fix it', async () => {
-        saveTokens.mockImplementation(async (sent) => answer({ ...sent, custom_css: '' }, { css_changed: true }));
-        await type(cssBox(), '@import "x.css";');
-        await click(button('Save styles'));
-        await type(cssBox(), '.a{color:red}');
-
-        expect($('[role="alert"]')).toBeTruthy();
+        expect(app.server.tokens['--hof-radius-sm']).toBe('10px');
     });
 });
 
@@ -448,12 +374,10 @@ describe('Styles: errors look like errors', () => {
 describe('Styles: honest help', () => {
     it('says that Reset to brand only fills the form', async () => {
         await type(field('hof-primary'), '#ff0000');
-        await type(cssBox(), '.a{b:c}');
         await click(button('Save styles'));
         await click(button('Reset to brand'));
 
         expect(field('hof-primary').value).toBe('#534AB7');
-        expect(cssBox().value).toBe('.a{b:c}');
         expect(saveTokens).toHaveBeenCalledTimes(1);
         expect($('[role="status"]').textContent).toBe('The brand values are in the form. Your site changes when you press Save styles.');
         expect(canSave()).toBe(true);
@@ -464,24 +388,6 @@ describe('Styles: honest help', () => {
 
         expect($('[role="status"]').textContent).toBe('Your site already uses the brand values.');
         expect(canSave()).toBe(false);
-    });
-
-    it('describes what the server keeps and what it removes', async () => {
-        const help = document.getElementById(cssBox().getAttribute('aria-describedby') || 'none')?.textContent;
-
-        expect(help).toContain('Comments and media ranges like (width < 600px) are kept.');
-        expect(help).toContain("imports, scripts and urls that don't start with http:// or https://");
-    });
-
-    it('mentions the size limit only when the CSS gets close to it', async () => {
-        await type(cssBox(), 'a'.repeat(17000));
-        expect(host.textContent).not.toContain('20,000');
-
-        await type(cssBox(), 'a'.repeat(18500));
-        expect(host.textContent).toContain('18,500 of 20,000 bytes used.');
-
-        await type(cssBox(), 'é'.repeat(10001)); // two bytes each
-        expect(host.textContent).toContain("20,002 of 20,000 bytes used. It can't be saved until it is shorter.");
     });
 
     it('never shows the internal shorthand for the plugin', () => {

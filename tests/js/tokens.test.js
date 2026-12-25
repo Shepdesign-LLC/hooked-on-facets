@@ -13,7 +13,7 @@ vi.mock('../../public/src/styles/facets.css?inline', async () => {
 
 import { saveTokens } from '../../admin/src/api.js';
 import DesignTokens from '../../admin/src/components/DesignTokens.jsx';
-import { cleanValue, customCssFor, generatedCss, isHex, previewSafe, tokenBlock } from '../../admin/src/lib/tokens.js';
+import { cleanValue, isHex, tokenBlock } from '../../admin/src/lib/tokens.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.CSS = { supports: () => true }; // jsdom has none; what it says is tested in styles-screen.test.js
@@ -28,21 +28,14 @@ const BRAND = {
 const INITIAL = {
     tokens: { ...BRAND, '--hof-primary': '#5b6cff' },
     brand: BRAND,
-    custom_css: '',
-    scope: 'site',
-    facet: '',
 };
-const FACETS = [
-    { name: 'brand', label: 'Brand' },
-    { name: 'color', label: 'Color' },
-];
 
 // App holds the saved styles and the draft; this stands in for it. What App
 // adds (nothing is lost between screens) is tested in styles-screen.test.js.
 function Host() {
     const [saved, onSaved] = useState(INITIAL);
     const [draft, onDraft] = useState(null);
-    return createElement(DesignTokens, { saved, onSaved, draft, onDraft, facets: FACETS });
+    return createElement(DesignTokens, { saved, onSaved, draft, onDraft });
 }
 
 let root;
@@ -56,10 +49,9 @@ const mount = async () => {
 const $ = (sel) => host.querySelector(sel);
 const byText = (sel, text) => [...host.querySelectorAll(sel)].find((n) => n.textContent.trim() === text);
 const type = async (el, value) => {
-    const proto = { TEXTAREA: HTMLTextAreaElement, SELECT: HTMLSelectElement }[el.tagName] || HTMLInputElement;
     await act(async () => {
-        Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(el, value);
-        el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, value);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
     });
 };
 const click = (el) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -82,24 +74,6 @@ describe('tokens lib', () => {
         expect(tokenBlock({ '--a': ' ', '--b': '1px' })).toBe('.hof-facet, .hof-results {\n    --b: 1px;\n}');
     });
 
-    it('scopes custom CSS to a facet only when asked', () => {
-        const css = '.hof-btn{x:y}';
-        expect(customCssFor({ customCss: css, scope: 'site', facet: 'brand' })).toBe(css);
-        expect(customCssFor({ customCss: css, scope: 'facet', facet: 'brand' })).toBe('.hof-facet--brand .hof-btn{x:y}');
-        expect(customCssFor({ customCss: css, scope: 'facet', facet: '' })).toBe(css);
-        expect(customCssFor({ customCss: '  ', scope: 'facet', facet: 'brand' })).toBe('');
-    });
-
-    // The server keeps comments in the box and leaves them out on the site.
-    it('leaves comments out of the CSS the site prints, as the server does', () => {
-        const css = "/* don't shrink */\n.hof-btn{x:y}";
-        expect(customCssFor({ customCss: css, scope: 'site', facet: '' })).toBe('.hof-btn{x:y}');
-        expect(customCssFor({ customCss: css, scope: 'facet', facet: 'brand' })).toBe('.hof-facet--brand .hof-btn{x:y}');
-        expect(customCssFor({ customCss: '.a::before{content:"/* no */"}', scope: 'site', facet: '' })).toBe('.a::before{content:"/* no */"}');
-        expect(customCssFor({ customCss: '.a{b:c} /* still typing', scope: 'site', facet: '' })).toBe('.a{b:c}');
-        expect(customCssFor({ customCss: '/* only a note */', scope: 'site', facet: '' })).toBe('');
-    });
-
     it('reads a value as the server does', () => {
         const color = (v) => cleanValue({ kind: 'color' }, v);
         expect([' #534AB7; ', '0B6B3A', 'abc', '0B6B3A80', '12345', 'navy', undefined].map(color))
@@ -107,19 +81,10 @@ describe('tokens lib', () => {
         expect(cleanValue({ kind: 'size' }, '100')).toBe('100');
     });
 
-    it('appends custom CSS after the token block', () => {
-        const out = generatedCss({ tokens: { '--a': '1' }, customCss: '.x{y:z}', scope: 'site', facet: '' });
-        expect(out.endsWith('\n\n.x{y:z}')).toBe(true);
-    });
-
     it('recognises only 6-digit hex for the color picker', () => {
         expect(isHex('#5b6cff')).toBe(true);
         expect(isHex('#fff')).toBe(false);
         expect(isHex('var(--x)')).toBe(false);
-    });
-
-    it('drops @import from preview CSS', () => {
-        expect(previewSafe('@import url("x.css"); .a{b:c}')).toBe(' .a{b:c}');
     });
 });
 
@@ -160,30 +125,6 @@ describe('Styles screen', () => {
         expect(host.querySelector('.hof-tk-shadow .hof-btn')).toBeNull();
     });
 
-    it('runs custom CSS in the preview, after the tokens', async () => {
-        await mount();
-        await type($('textarea'), '.hof-btn { text-transform: uppercase; }');
-        const css = $('[data-testid=tokens-preview]').shadowRoot.querySelector('style').textContent;
-        expect(css.indexOf('--hof-primary')).toBeLessThan(css.indexOf('text-transform: uppercase'));
-    });
-
-    it('scopes custom CSS to the chosen facet and gives the preview that class', async () => {
-        await mount();
-        await type($('textarea'), '.hof-btn { color: red; }');
-        await click(byText('button', 'This facet'));
-        await type($('#hof-tk-facet'), 'color');
-        const shadow = $('[data-testid=tokens-preview]').shadowRoot;
-        expect(shadow.querySelector('.hof-facet--color')).toBeTruthy();
-        expect(shadow.querySelector('style').textContent).toContain('.hof-facet--color .hof-btn { color: red; }');
-        expect($('[data-testid=tokens-css]').textContent).toContain('.hof-facet--color .hof-btn');
-    });
-
-    it('preselects the first facet when switching to facet scope', async () => {
-        await mount();
-        await click(byText('button', 'This facet'));
-        expect($('#hof-tk-facet').value).toBe('brand');
-    });
-
     it('resets tokens to brand without saving', async () => {
         await mount();
         await click(byText('button', 'Reset to brand'));
@@ -192,18 +133,13 @@ describe('Styles screen', () => {
         expect(saveIsOff()).toBe(false);
     });
 
-    it('saves tokens, css, scope and facet, then goes clean', async () => {
-        saveTokens.mockResolvedValue({ ...INITIAL, tokens: { ...INITIAL.tokens, '--hof-primary': '#123456' }, custom_css: '.a{b:c}', scope: 'facet', facet: 'brand' });
+    it('saves the tokens and nothing else, then goes clean', async () => {
+        saveTokens.mockResolvedValue({ ...INITIAL, tokens: { ...INITIAL.tokens, '--hof-primary': '#123456' } });
         await mount();
         await type($('#hof-tk-hof-primary'), '#123456');
-        await type($('textarea'), '.a{b:c}');
-        await click(byText('button', 'This facet'));
         await click(byText('button', 'Save styles'));
         expect(saveTokens).toHaveBeenCalledWith({
             tokens: expect.objectContaining({ '--hof-primary': '#123456' }),
-            custom_css: '.a{b:c}',
-            scope: 'facet',
-            facet: 'brand',
         });
         expect(saveIsOff()).toBe(true);
         expect($('[role=status]').textContent).toContain('Saved');
@@ -226,6 +162,13 @@ describe('Styles screen', () => {
         await click(byText('button', 'Copy CSS'));
         expect(writeText).toHaveBeenCalledWith($('[data-testid=tokens-css]').textContent);
         expect($('[role=status]').textContent).toContain('copied');
+    });
+
+    // WordPress.org takes no plugin that stores CSS someone types.
+    it('has no box for CSS, and says where WordPress has one', async () => {
+        await mount();
+        expect($('textarea')).toBeNull();
+        expect($('.hof-tk-side').textContent).toContain('in WordPress under Additional CSS');
     });
 
     it('links the docs and names the public filter', async () => {

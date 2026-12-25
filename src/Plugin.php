@@ -201,6 +201,7 @@ final class Plugin {
             \HookedOnFacets\Api\RestController::class,
             \HookedOnFacets\Admin\MenuRegistrar::class,
             \HookedOnFacets\Admin\SwatchTermFields::class,
+            \HookedOnFacets\Design\CustomCssMove::class,
             \HookedOnFacets\Frontend\AssetLoader::class,
             \HookedOnFacets\Frontend\Shortcodes::class,
             \HookedOnFacets\Frontend\BlockRegistrar::class,

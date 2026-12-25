@@ -9,6 +9,7 @@ namespace HookedOnFacets\Tests;
 
 use Brain\Monkey;
 use Brain\Monkey\Functions;
+use HookedOnFacets\Design\CustomCssMove;
 use HookedOnFacets\Index\Cleanup;
 use HookedOnFacets\Index\ReferencedPosts;
 use HookedOnFacets\Indexer;
@@ -66,6 +67,13 @@ final class PluginBootTest extends TestCase {
             'planned sales end late'        => [ 'wc_after_products_ending_sales', Indexer::class . '->on_sales_changed' ],
             'a reindex in the background'   => [ Indexer::BACKGROUND_HOOK, Indexer::class . '->run_background_chunk' ],
         ];
+    }
+
+    /** CSS saved in 2.0.0. WordPress registers the post type it goes to, and its filters, on init at 0 and 10. */
+    public function test_saved_css_moves_to_wordpress(): void {
+        Plugin::instance()->boot();
+
+        self::assertSame( 20, has_action( 'init', CustomCssMove::class . '->move()' ) );
     }
 
     public function test_the_lists_on_a_page_follow_the_filters(): void {

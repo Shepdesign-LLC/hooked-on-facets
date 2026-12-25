@@ -146,10 +146,7 @@ final class RestController implements Bootable {
                 'callback'            => [ $this, 'save_tokens' ],
                 'permission_callback' => static fn() => current_user_can( 'manage_options' ),
                 'args'                => [
-                    'tokens'     => [ 'type' => 'object', 'required' => false ],
-                    'custom_css' => [ 'type' => 'string', 'required' => false ],
-                    'scope'      => [ 'type' => 'string', 'enum' => [ 'site', 'facet' ], 'required' => false ],
-                    'facet'      => [ 'type' => 'string', 'required' => false ],
+                    'tokens' => [ 'type' => 'object', 'required' => false ],
                 ],
             ],
         ] );
@@ -715,24 +712,7 @@ final class RestController implements Bootable {
     }
 
     public function save_tokens( \WP_REST_Request $request ): \WP_REST_Response {
-        $css = (string) $request->get_param( 'custom_css' );
-        if ( strlen( $css ) > DesignTokens::MAX_CSS_BYTES ) {
-            return new \WP_REST_Response( [
-                'message' => sprintf(
-                    /* translators: 1: size of the CSS in KB, 2: the limit in KB */
-                    __( 'Your custom CSS is %1$s KB and the limit is %2$s KB, so nothing was saved. Move some of it to your theme.', 'hooked-on-facets' ),
-                    number_format_i18n( strlen( $css ) / 1000, 1 ),
-                    number_format_i18n( DesignTokens::MAX_CSS_BYTES / 1000 )
-                ),
-            ], 400 );
-        }
-
-        $saved = DesignTokens::save( [
-            'tokens'     => $request->get_param( 'tokens' ),
-            'custom_css' => $css,
-            'scope'      => $request->get_param( 'scope' ),
-            'facet'      => $request->get_param( 'facet' ),
-        ] );
+        $saved = DesignTokens::save( [ 'tokens' => $request->get_param( 'tokens' ) ] );
         if ( $saved === null ) {
             return new \WP_REST_Response( [ 'message' => __( 'The database refused the change, so nothing was saved.', 'hooked-on-facets' ) ], 500 );
         }

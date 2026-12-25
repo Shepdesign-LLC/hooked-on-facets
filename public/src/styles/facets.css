@@ -1,5 +1,5 @@
 /* Public-runtime facet styles. Uses the same --hof-* tokens the admin uses;
-   PHP prints a <style id="hof-tokens"> block in <head> that overrides these
+   PHP enqueues inline styles after this file (hof-tokens) that override these
    defaults from the hof_public_css_tokens filter.
 
    Values mirror BRAND.md (Hook purple #534AB7, Facet coral #D85A30,
