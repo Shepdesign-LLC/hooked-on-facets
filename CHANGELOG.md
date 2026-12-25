@@ -9,7 +9,7 @@ major version. Each version links to its full GitHub release notes.
 
 ## [Unreleased]
 
-## [2.1.0] - 2026-12-28
+## [2.1.0] - 2026-12-25
 
 A repair release: filters now follow the store as it is, and the admin only says
 what is true. The short version:
