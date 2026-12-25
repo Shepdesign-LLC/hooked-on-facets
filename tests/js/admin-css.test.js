@@ -360,7 +360,7 @@ describe('fields inside WordPress', () => {
         document.body.innerHTML = `<div id="hof-admin-root">
             <input type="text" class="hof-input"><input type="number"><input type="search" class="hof-pv-search">
             <div class="hof-pv-dates"><input type="date"></div>
-            <select class="hof-pv-select"></select><textarea class="hof-tk-css"></textarea>
+            <select class="hof-pv-select"></select><textarea></textarea>
             <input type="text" class="hof-ed-name">
         </div>`;
         const reached = (el) => large.some((r) => r.selectors.some((s) => el.matches(s)));
