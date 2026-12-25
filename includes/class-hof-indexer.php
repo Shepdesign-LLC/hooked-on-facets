@@ -397,7 +397,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
     /** @param string $what What the index couldn't follow, as OUTDATED_OPTION counts it. */
     private function outdate( string $what ): void {
         // With nothing recorded yet, the index was built for the facets as they
-        // are, by a version that left ancestors out.
+        // are, by a version that left ancestors and colors out.
         if ( ! is_array( get_option( self::BUILT_FOR_OPTION, null ) ) ) {
             $this->set_built_for( self::signatures( $this->get_configured_facets(), false ) );
         }
@@ -705,7 +705,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
      */
     public function save_facets( array $facets ): bool {
         // With nothing recorded yet, the index was built for the facets being
-        // replaced, by a version that left ancestors out.
+        // replaced, by a version that left ancestors and colors out.
         $built_for = get_option( self::BUILT_FOR_OPTION, null );
         if ( ! is_array( $built_for ) ) {
             $built_for = self::signatures( $this->get_configured_facets(), false );
@@ -885,11 +885,12 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
      * rebuild, and facets that own no rows (ask, pagination) are left out.
      *
      * @param array<int, mixed> $facets
-     * @param bool              $with_ancestors False for what a version that
-     *                                          left ancestors out would have built.
+     * @param bool              $as_now False for what 2.0.0 would have built:
+     *                                  no ancestors, and no colors, because its
+     *                                  rebuilds could lose them.
      * @return array<string, string> facet name => fingerprint
      */
-    private static function signatures( array $facets, bool $with_ancestors = true ): array {
+    private static function signatures( array $facets, bool $as_now = true ): array {
         $outdated = (array) get_option( self::OUTDATED_OPTION, [] );
         $out      = [];
         foreach ( $facets as $f ) {
@@ -911,9 +912,9 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
                 self::own_post_type( $f ),
                 $display === 'date_range',
                 (string) ( $settings['resolve'] ?? '' ),
-                $with_ancestors && $kind === 'taxonomy' && $display === 'hierarchy',
+                $as_now && $kind === 'taxonomy' && $display === 'hierarchy',
                 // Palette rows only exist if Pro was active during the rebuild.
-                $palette && class_exists( \HookedOnFacets\VisualDna\ColorExtractor::class ),
+                $as_now && $palette && class_exists( \HookedOnFacets\VisualDna\ColorExtractor::class ),
                 self::hides_sold_out(),
                 // Only when there was such a change, so that earlier fingerprints stay valid.
                 ...array_filter( [ $outdated[ "{$kind}:{$source}" ] ?? 0, $outdated['*'] ?? 0 ] ),

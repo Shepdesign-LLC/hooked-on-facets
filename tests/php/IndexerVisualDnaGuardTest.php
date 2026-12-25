@@ -82,6 +82,15 @@ final class IndexerVisualDnaGuardTest extends TestCase {
         self::assertSame( 1, $this->calls['delete'] ?? 0, 'The reindex must still clear the old rows.' );
     }
 
+    /** Without Pro a reindex would bring no colors, so there is nothing to ask for. */
+    public function test_an_index_from_2_0_0_is_trusted_without_pro(): void {
+        $facets = [ [ 'name' => 'dna', 'kind' => 'view', 'display' => 'visual_dna' ] ];
+        Functions\when( 'get_option' )->alias( static fn( $name, $default = false ) => $name === Indexer::OPTION_FACETS ? $facets : $default );
+        Functions\when( 'wp_json_encode' )->alias( static fn( $data ) => json_encode( $data ) );
+
+        self::assertSame( [ 'dna' => 'unknown' ], ( new Indexer() )->build_states() );
+    }
+
     /** The colors stay in the index, and Pro would take them for those of the new picture. */
     public function test_a_picture_changed_without_pro_needs_a_reindex_once_pro_is_back(): void {
         $options = [ Indexer::OPTION_FACETS => [ [ 'name' => 'dna', 'kind' => 'view', 'display' => 'visual_dna' ] ], Indexer::BUILT_FOR_OPTION => [ 'dna' => 'with Pro' ] ];
