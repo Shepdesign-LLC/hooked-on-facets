@@ -15,8 +15,8 @@
  * AND-across-facets (HAVING), OR-within-facet (IN). A facet can opt into
  * AND-within-facet (settings.match = 'all') — it then contributes one
  * single-value INTERSECT leg per selected value instead of one IN leg, so the
- * object must carry every value. Drill-down counts reuse the same subquery as
- * an INNER JOIN — one table sweep per facet count.
+ * object must carry every value. Drill-down counts reuse the same subquery:
+ * facets that count within the same selection share one query, see numbers().
  *
  * @package HookedOnFacets
  */
@@ -48,13 +48,33 @@ final class Resolver implements IdResolver {
      */
     public const MATCH_ALL_DISPLAYS = [ 'checkbox', 'swatch', 'swiper', 'matrix' ];
 
+    /**
+     * From this many objects on, a selection is broad, and counting goes through
+     * the values instead of the objects. Both take about as long here.
+     */
+    public const BROAD = 20000;
+
+    /** Numbers that took longer than this many milliseconds are remembered. */
+    public const SLOW_MS = 20.0;
+
+    /** Transients that remember them, by what they start with, and how many there are of each kind. */
+    public const REMEMBERED = 'hof_numbers_';
+    public const PLACES     = 32;
+
+    /** @var array<string, bool> Legs that match only a few objects, by their SQL and its values. */
+    private array $narrow = [];
+
     /** Per-request cache of normalized facet definitions, keyed by name. */
     private ?array $defs_by_name_cache = null;
 
     /** Queries that failed so far. What came of one of them is not remembered. */
     private int $failed_queries = 0;
 
-    public function __construct( private readonly ?Recorder $recorder = null ) {}
+    public function __construct(
+        private readonly ?Recorder $recorder = null,
+        private readonly int $broad = self::BROAD,
+        private readonly float $slow_ms = self::SLOW_MS
+    ) {}
 
     // ── Public API ──────────────────────────────────────────────────────────
 
@@ -76,10 +96,9 @@ final class Resolver implements IdResolver {
      * @return array{ids: ?int[], counts: array<string, array<string, mixed>>}
      */
     public function resolve( array $filter_state, array $within = [], array $without = [], ?array $found = null ): array {
-        // Cache the full IDs+counts result. This is the expensive path — the
-        // drill-down counts run 1 + N grouped queries — so it's where caching
-        // pays off most for the AJAX /filter endpoint. Same version-keyed,
-        // reserved-key-skipping policy as resolve_ids().
+        // Cache the full IDs+counts result. This is the expensive path, so it's
+        // where caching pays off most for the AJAX /filter endpoint. Same
+        // version-keyed, reserved-key-skipping policy as resolve_ids().
         $cacheable = $this->is_cacheable( $filter_state );
         if ( $cacheable ) {
             $key    = $this->cache_key( 'resolve', $filter_state, $within, $without, $found );
@@ -414,15 +433,66 @@ final class Resolver implements IdResolver {
      * natively and skips the materialize/sort/aggregate.
      *
      * @param array<string, mixed> $filter_state
-     * @param int[]                $within term_taxonomy IDs, for one more leg.
-     * @param int[]|null           $found  Object IDs, for another one.
      * @return array{sql: string, params: list<mixed>}|null
      */
-    private function build_filter_subquery( array $filter_state, string $table, array $within = [], ?array $found = null ): ?array {
-        global $wpdb;
-        $defs   = $this->configured_facets_by_name();
-        $legs   = [];
+    private function build_filter_subquery( array $filter_state, string $table ): ?array {
+        return self::intersect( array_merge( ...array_values( $this->build_legs( $filter_state, $table ) ) ) );
+    }
+
+    /**
+     * The objects that meet all of the legs.
+     *
+     * @param list<array{sql: string, params: list<mixed>}> $legs
+     * @return array{sql: string, params: list<mixed>}|null
+     */
+    private static function intersect( array $legs ): ?array {
+        return $legs === [] ? null : [
+            'sql'    => implode( ' INTERSECT ', array_column( $legs, 'sql' ) ),
+            'params' => array_merge( ...array_column( $legs, 'params' ) ),
+        ];
+    }
+
+    /**
+     * The objects that meet all of the filters, or all but one, and which one
+     * that is: `missing` is its place in the list, counted from 1, or 0.
+     *
+     * The options of a filtered facet count without its own filter. Working out
+     * each of these selections by itself scans nearly the same legs again for
+     * every filter. Here each leg is scanned once, and says its number for each
+     * object it matches. The numbers of an object that meets all of them add up
+     * to a known sum, and with one too few, what is short of it is the number of
+     * the one it doesn't meet.
+     *
+     * @param list<list<array{sql: string, params: list<mixed>}>> $filters At least two, each with its legs.
+     * @param list<array{sql: string, params: list<mixed>}>       $page    Legs that every object has to meet.
+     * @return array{sql: string, params: list<mixed>}
+     */
+    private static function all_but_one( array $filters, array $page ): array {
+        $met    = [];
         $params = [];
+        foreach ( [ ...$filters, ...array_map( static fn( array $leg ): array => [ $leg ], $page ) ] as $i => $legs ) {
+            $both   = self::intersect( $legs );
+            $met[]  = 'SELECT DISTINCT object_id, ' . ( $i + 1 ) . " AS leg FROM ({$both['sql']}) AS leg_" . ( $i + 1 );
+            $params = array_merge( $params, $both['params'] );
+        }
+        $all = count( $met );
+        return [
+            'sql'    => 'SELECT object_id, ' . ( $all * ( $all + 1 ) / 2 ) . ' - SUM(leg) AS missing FROM (' . implode( ' UNION ALL ', $met ) . ') AS met
+                GROUP BY object_id HAVING COUNT(*) >= ' . ( $all - 1 ) . ' AND missing <= ' . count( $filters ),
+            'params' => $params,
+        ];
+    }
+
+    /**
+     * What an object has to meet for each facet in the state, as SELECTs of
+     * object IDs. A facet without a usable value is left out.
+     *
+     * @param array<string, mixed> $filter_state
+     * @return array<string, list<array{sql: string, params: list<mixed>}>>
+     */
+    private function build_legs( array $filter_state, string $table ): array {
+        $defs = $this->configured_facets_by_name();
+        $legs = [];
 
         foreach ( $filter_state as $facet_name => $value ) {
             if ( ! isset( $defs[ $facet_name ] ) ) {
@@ -435,35 +505,47 @@ final class Resolver implements IdResolver {
                 // several values of one taxonomy. INTERSECT dedupes across legs,
                 // but a filter on one facet is a single leg with no INTERSECT.
                 // The others skip the cost, so their index scan keeps streaming;
-                // compute_ids() drops the repeats they can still have, and the
-                // counts use COUNT(DISTINCT).
+                // compute_ids() drops the repeats they can still have, and so does
+                // the selection that the counts use.
                 $distinct = ! empty( $clause['needs_distinct'] ) ? 'DISTINCT ' : '';
-                $legs[]   = "SELECT {$distinct}object_id FROM {$table} USE INDEX ({$index}) WHERE {$clause['sql']}";
-                $params   = array_merge( $params, $clause['params'] );
+                $legs[ $facet_name ][] = [
+                    'sql'    => "SELECT {$distinct}object_id FROM {$table} USE INDEX ({$index}) WHERE {$clause['sql']}",
+                    'params' => $clause['params'],
+                ];
             }
         }
 
+        return $legs;
+    }
+
+    /**
+     * What an object has to meet to be on the page at all.
+     *
+     * @param int[]      $within term_taxonomy IDs, for one leg.
+     * @param int[]|null $found  Object IDs, for another one.
+     * @return list<array{sql: string, params: list<mixed>}>
+     */
+    private static function build_page_legs( array $within, ?array $found ): array {
+        global $wpdb;
+        $legs = [];
         if ( $within !== [] ) {
             // An object filed under a category and one below it is there twice.
-            $legs[] = "SELECT DISTINCT object_id FROM {$wpdb->term_relationships} WHERE term_taxonomy_id IN ("
-                . implode( ', ', array_fill( 0, count( $within ), '%d' ) ) . ')';
-            $params = array_merge( $params, array_values( $within ) );
+            $legs[] = [
+                'sql'    => "SELECT DISTINCT object_id FROM {$wpdb->term_relationships} WHERE term_taxonomy_id IN ("
+                    . implode( ', ', array_fill( 0, count( $within ), '%d' ) ) . ')',
+                'params' => array_values( $within ),
+            ];
         }
 
         if ( $found !== null ) {
             $found  = $found === [] ? [ 0 ] : array_values( $found );
-            $legs[] = "SELECT ID AS object_id FROM {$wpdb->posts} WHERE ID IN (" . implode( ', ', array_fill( 0, count( $found ), '%d' ) ) . ')';
-            $params = array_merge( $params, $found );
+            $legs[] = [
+                'sql'    => "SELECT ID AS object_id FROM {$wpdb->posts} WHERE ID IN (" . implode( ', ', array_fill( 0, count( $found ), '%d' ) ) . ')',
+                'params' => $found,
+            ];
         }
 
-        if ( empty( $legs ) ) {
-            return null;
-        }
-
-        return [
-            'sql'    => implode( ' INTERSECT ', $legs ),
-            'params' => $params,
-        ];
+        return $legs;
     }
 
     /**
@@ -602,21 +684,52 @@ final class Resolver implements IdResolver {
      * @return array<string, array<string, mixed>>
      */
     private function resolve_counts( array $filter_state, array $within, array $without, ?array $found ): array {
-        $defs   = $this->configured_facets_by_name();
-        $counts = [];
+        $defs         = $this->configured_facets_by_name();
+        $filter_state = array_filter(
+            array_intersect_key( $filter_state, $defs ),
+            fn( $value, $name ): bool => $this->build_facet_legs( (string) $name, $value, $defs[ $name ] ) !== [],
+            ARRAY_FILTER_USE_BOTH
+        );
 
+        // Each facet counts without its own filter. For all that have none, that
+        // is the whole selection, '' here.
+        $partial = [];
+        $groups  = [ '' => [] ];
         foreach ( $defs as $name => $facet ) {
-            $partial_state = $filter_state;
-            unset( $partial_state[ $name ] );
+            if ( ( $facet['display'] ?? 'checkbox' ) === 'search' ) {
+                continue; // Search facets don't have countable buckets.
+            }
+            $own               = isset( $filter_state[ $name ] ) ? (string) $name : '';
+            $partial[ $name ]  = $own;
+            $groups[ $own ][]  = $name;
+            if ( $own !== '' && self::matches_all( $facet, $filter_state[ $name ] ) ) {
+                $groups[''][] = $name;
+            }
+        }
+        if ( count( $filter_state ) > 1 ) {
+            $numbers = $this->numbers( $groups, $filter_state, $within, $without, $found );
+        } else {
+            // Without the only filter it is the same store for every shopper, which
+            // is remembered for all of them.
+            $numbers = $this->numbers( [ '' => $groups[''] ], $filter_state, $within, $without, $found );
+            foreach ( array_diff_key( $groups, [ '' => 1 ] ) as $own => $names ) {
+                $numbers[ $own ] = $this->numbers( [ '' => $names ], [], $within, $without, $found )[''];
+            }
+        }
 
-            $counts[ $name ] = $this->count_facet( $facet, $partial_state, $within, $without, $found );
-
-            if ( isset( $filter_state[ $name ] ) && self::matches_all( $facet, $filter_state[ $name ] ) ) {
+        $counts = [];
+        foreach ( $defs as $name => $facet ) {
+            if ( ! isset( $partial[ $name ] ) ) {
+                $counts[ $name ] = [ 'type' => 'search' ];
+                continue;
+            }
+            $counts[ $name ] = $numbers[ $partial[ $name ] ][ $name ];
+            if ( $partial[ $name ] !== '' && isset( $numbers[''][ $name ] ) ) {
                 $counts[ $name ]['buckets'] = self::options_left(
                     $facet,
                     $this->normalize_multi_values( $filter_state[ $name ] ),
                     $counts[ $name ]['buckets'],
-                    $this->count_facet( $facet, $filter_state, $within, $without, $found )['buckets']
+                    $numbers[''][ $name ]['buckets']
                 );
             }
         }
@@ -672,88 +785,248 @@ final class Resolver implements IdResolver {
     }
 
     /**
-     * Count one facet under a partial filter state.
+     * The numbers of facets, in groups that count within the same selection:
+     * '' for all that is filtered, or a facet, for what would be there without
+     * its filter.
      *
-     * Composes build_filter_subquery as an INNER JOIN — single sweep, single
-     * use of the composite index, no IN-list of resolved IDs.
+     * A selection that covers much of a large store takes long to count, and so
+     * does the whole store, which every single filter needs for its own options.
+     * Those answers are kept in the database until the index changes, so they
+     * outlast the page also where there is no persistent object cache.
      *
-     * @param array<string, mixed> $facet_def
-     * @param array<string, mixed> $partial_state
-     * @param int[]                $within
-     * @param int[]                $without
-     * @param int[]|null           $found
-     * @return array<string, mixed>
+     * Anybody can make up any number of price ranges, so there is a fixed number
+     * of places, and a new answer takes the place of an old one. The whole store
+     * has places of its own.
+     *
+     * @param array<string, list<string>> $groups Names of facets.
+     * @param array<string, mixed>        $state
+     * @param int[]                       $within
+     * @param int[]                       $without
+     * @param int[]|null                  $found
+     * @return array<string, array<string, array<string, mixed>>> By group, then by facet.
      */
-    private function count_facet( array $facet_def, array $partial_state, array $within, array $without, ?array $found ): array {
+    private function numbers( array $groups, array $state, array $within, array $without, ?array $found ): array {
+        if ( $found !== null || ! $this->is_cacheable( $state ) ) {
+            return $this->count_facets( $groups, $state, $within, $without, $found );
+        }
+
+        // A facet can turn from a list into a range without a change to the index.
+        $key   = $this->cache_key( 'numbers', $state, $within, $without, $this->configured_facets_by_name() );
+        $place = self::REMEMBERED . ( $state === [] ? 'all_' : '' ) . crc32( (string) preg_replace( '/:v\d+:/', ':', $key ) ) % self::PLACES;
+        $kept  = get_transient( $place );
+        $known = is_array( $kept ) && ( $kept['key'] ?? '' ) === $key ? $kept['numbers'] : [];
+        $new   = [];
+        foreach ( $groups as $own => $names ) {
+            $new[ $own ] = array_values( array_diff( $names, array_keys( $known[ $own ] ?? [] ) ) );
+        }
+        if ( array_filter( $new ) !== [] ) {
+            $failed  = $this->failed_queries;
+            $started = microtime( true );
+            foreach ( $this->count_facets( $new, $state, $within, $without, null ) as $own => $numbers ) {
+                $known[ $own ] = $numbers + ( $known[ $own ] ?? [] );
+            }
+            if ( ( microtime( true ) - $started ) * 1000 > $this->slow_ms && $this->failed_queries === $failed ) {
+                set_transient( $place, [ 'key' => $key, 'numbers' => $known ], 86400 ); // With an end, or WordPress would load it on every page.
+            }
+        }
+        return $known;
+    }
+
+    /** Forget all remembered numbers. */
+    public static function forget_numbers(): void {
+        for ( $place = 0; $place < self::PLACES; $place++ ) {
+            delete_transient( self::REMEMBERED . $place );
+            delete_transient( self::REMEMBERED . 'all_' . $place );
+        }
+    }
+
+    /**
+     * Count some facets, in one query.
+     *
+     * There are two ways. Going through the objects of a selection takes longer
+     * the more there are. Going through all values of a facet, and looking up
+     * each object in the selection, always takes about as long as the store is
+     * large. An index holds all that either of them reads. Only the names of the
+     * options are not in there, and each is looked up once, in the row of one
+     * object that has it.
+     *
+     * An object counts once for a value, even if it has it several times.
+     *
+     * @param array<string, list<string>> $groups See numbers().
+     * @param array<string, mixed>        $state
+     * @param int[]                       $within
+     * @param int[]                       $without
+     * @param int[]|null                  $found
+     * @return array<string, array<string, array<string, mixed>>>
+     */
+    private function count_facets( array $groups, array $state, array $within, array $without, ?array $found ): array {
         global $wpdb;
+        $groups = array_filter( $groups );
+        if ( $groups === [] ) {
+            return [];
+        }
         $table   = $wpdb->prefix . Activator::TABLE;
-        $name    = $facet_def['name'];
-        $display = $facet_def['display'] ?? 'checkbox';
-
-        // Search facets don't have countable buckets.
-        if ( $display === 'search' ) {
-            return [ 'type' => 'search' ];
-        }
-
-        $subquery = $this->build_filter_subquery( $partial_state, $table, $within, $found );
-        $join     = $subquery === null ? '' : "INNER JOIN ({$subquery['sql']}) AS filtered ON filtered.object_id = idx.object_id";
-        $params   = [ ...( $subquery['params'] ?? [] ), $name ];
-        $and_not  = '';
+        $defs    = $this->configured_facets_by_name();
+        $filters = $this->build_legs( $state, $table );
+        $page    = self::build_page_legs( $within, $found );
+        $several = array_diff_key( $groups, [ '' => 1 ] ) !== [];
+        $hidden  = [ 'sql' => '', 'params' => [] ];
         if ( $without !== [] ) {
-            $and_not = 'AND NOT EXISTS (SELECT 1 FROM %i tr WHERE tr.object_id = idx.object_id AND tr.term_taxonomy_id IN ('
-                . implode( ', ', array_fill( 0, count( $without ), '%d' ) ) . '))';
-            $params  = [ ...$params, $wpdb->term_relationships, ...$without ];
-        }
-
-        if ( in_array( $display, [ 'range', 'date_range' ], true ) ) {
-            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name from $wpdb; the subquery is built by build_filter_subquery() from %s/%d placeholders and its params are passed to prepare().
-            $row = $wpdb->get_row( $wpdb->prepare(
-                "SELECT MIN(idx.facet_numeric) AS lo, MAX(idx.facet_numeric) AS hi
-                 FROM {$table} idx {$join}
-                 WHERE idx.facet_name = %s AND idx.facet_numeric IS NOT NULL {$and_not}",
-                $params
-            ), ARRAY_A );
-            // phpcs:enable
-            $this->note_failure();
-            return [
-                'type' => 'range',
-                'min'  => $row && $row['lo'] !== null ? PriceTax::shown( (float) $row['lo'], $facet_def ) : null,
-                'max'  => $row && $row['hi'] !== null ? PriceTax::shown( (float) $row['hi'], $facet_def ) : null,
+            $hidden = [
+                'sql'    => 'NOT EXISTS (SELECT 1 FROM %i tr WHERE tr.object_id = idx.object_id AND tr.term_taxonomy_id IN (' . implode( ', ', array_fill( 0, count( $without ), '%d' ) ) . '))',
+                'params' => [ $wpdb->term_relationships, ...array_values( $without ) ],
             ];
         }
 
-        // Default: bucket counts (checkbox / radio / swatch / etc.).
-        //
-        // GROUP BY facet_value only, NOT (facet_value, facet_display). The
-        // value→display mapping is 1:1 (slug→name, ID→title, or value===display
-        // for meta), so MIN(facet_display) picks that single display, and
-        // grouping by the lone covering-index column instead of two 191-char
-        // VARCHARs shrinks the aggregation temp table dramatically: measured
-        // 454ms → 60ms (7.5×) on 100k rows. COUNT(DISTINCT object_id) is kept
-        // (not COUNT(*)) so a multi-row-per-object meta facet still counts each
-        // object once.
-        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name from $wpdb; the subquery is built by build_filter_subquery() from %s/%d placeholders and its params are passed to prepare().
-        $rows = $wpdb->get_results( $wpdb->prepare(
-            "SELECT idx.facet_value AS value, MIN(idx.facet_display) AS display, COUNT(DISTINCT idx.object_id) AS cnt
-             FROM {$table} idx {$join}
-             WHERE idx.facet_name = %s {$and_not}
-             GROUP BY idx.facet_value
-             ORDER BY cnt DESC, display ASC",
-            $params
-        ), ARRAY_A ) ?: [];
+        $sql       = 'WITH ';
+        $params    = [];
+        $selection = $several ? self::all_but_one( array_values( $filters ), $page ) : self::intersect( array_merge( $page, ...array_values( $filters ) ) );
+        if ( $selection !== null ) {
+            // DISTINCT makes the database work the selection out once and keep it.
+            $sql   .= 'filtered AS (SELECT DISTINCT idx.object_id' . ( $several ? ', idx.missing' : '' ) . " FROM ({$selection['sql']}) AS idx" . ( $without === [] ? '' : " WHERE {$hidden['sql']}" ) . '), ';
+            $params = [ ...$selection['params'], ...$hidden['params'] ];
+            $hidden = [ 'sql' => '', 'params' => [] ];
+        }
+
+        $parts   = [];
+        $numbers = [];
+        $places  = array_flip( [ '', ...array_map( 'strval', array_keys( $filters ) ) ] );
+        foreach ( $groups as $own => $names ) {
+            $place  = $places[ $own ];
+            $only   = $several ? 'filtered.missing IN (' . implode( ', ', array_unique( [ 0, $place ] ) ) . ')' : '';
+            $ranges = array_values( array_filter( $names, static fn( string $name ): bool => in_array( $defs[ $name ]['display'] ?? '', [ 'range', 'date_range' ], true ) ) );
+            $lists  = array_values( array_diff( $names, $ranges ) );
+            $parts  = array_merge( $parts, $selection !== null && $this->is_narrow( array_merge( $page, ...array_values( array_diff_key( $filters, [ $own => 1 ] ) ) ) )
+                ? self::by_object( $table, $place, $lists, $ranges, $only )
+                : self::by_value( $table, $place, $lists, $ranges, $selection !== null, $only, $hidden ) );
+            $numbers[ $own ] = array_fill_keys( $lists, [ 'type' => 'values', 'buckets' => [] ] ) + array_fill_keys( $ranges, [ 'type' => 'range', 'min' => null, 'max' => null ] );
+        }
+        $sql   .= 'numbers AS (' . implode( ' UNION ALL ', array_column( $parts, 'sql' ) ) . ")
+            SELECT n.place, n.facet, n.value, n.cnt, n.lo, n.hi,
+                (SELECT MIN(x.facet_display) FROM {$table} x USE INDEX (facet_lookup) WHERE x.facet_name = n.facet AND x.facet_value = n.value AND x.object_id = n.one) AS display
+            FROM numbers n
+            ORDER BY n.cnt DESC, display ASC";
+        $params = array_merge( $params, ...array_column( $parts, 'params' ) );
+
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name from $wpdb; everything else is built above from numbers and %s/%d/%f/%i placeholders, and its params are passed to prepare().
+        $rows = $wpdb->get_results( $wpdb->prepare( $sql, $params ), ARRAY_A ) ?: [];
         // phpcs:enable
         $this->note_failure();
-        return [
-            'type'    => 'values',
-            'buckets' => array_map(
-                static fn( $r ) => [
-                    'value'   => (string) $r['value'],
-                    'display' => (string) $r['display'],
-                    'count'   => (int) $r['cnt'],
-                ],
-                $rows
-            ),
-        ];
+
+        $owns = array_flip( $places );
+        foreach ( $rows as $r ) {
+            $name   = (string) $r['facet'];
+            $counts = &$numbers[ $owns[ (int) $r['place'] ] ][ $name ];
+            if ( $r['cnt'] === null ) {
+                $counts['min'] = $r['lo'] !== null ? PriceTax::shown( (float) $r['lo'], $defs[ $name ] ) : null;
+                $counts['max'] = $r['hi'] !== null ? PriceTax::shown( (float) $r['hi'], $defs[ $name ] ) : null;
+                continue;
+            }
+            $counts['buckets'][] = [
+                'value'   => (string) $r['value'],
+                'display' => (string) $r['display'],
+                'count'   => (int) $r['cnt'],
+            ];
+        }
+        unset( $counts );
+        return $numbers;
+    }
+
+    /**
+     * Whether one of the legs matches so few objects that the selection is small.
+     * The database stops looking as soon as there are too many.
+     *
+     * @param list<array{sql: string, params: list<mixed>}> $legs
+     */
+    private function is_narrow( array $legs ): bool {
+        global $wpdb;
+        foreach ( $legs as $leg ) {
+            $key = md5( serialize( $leg ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- only hashed, never read back.
+            if ( ! isset( $this->narrow[ $key ] ) ) {
+                // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- the leg is built by build_legs() from placeholders and its params are passed to prepare().
+                $matches = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM ({$leg['sql']} LIMIT %d) AS few", [ ...$leg['params'], $this->broad ] ) );
+                // phpcs:enable
+                $this->note_failure();
+                $this->narrow[ $key ] = (int) $matches < $this->broad;
+            }
+            if ( $this->narrow[ $key ] ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Counting object by object: what each one of the selection has.
+     *
+     * @param int          $place  Comes back with each number, to tell the groups apart.
+     * @param list<string> $lists
+     * @param list<string> $ranges
+     * @param string       $only   Which objects of the selection, if not all.
+     * @return list<array{sql: string, params: list<mixed>}>
+     */
+    private static function by_object( string $table, int $place, array $lists, array $ranges, string $only ): array {
+        $in    = static fn( array $names ): string => implode( ', ', array_fill( 0, count( $names ), '%s' ) );
+        $and   = $only === '' ? '' : "AND {$only}";
+        $parts = [];
+        if ( $lists !== [] ) {
+            $parts[] = [
+                'sql'    => "SELECT {$place} AS place, once.facet_name AS facet, once.facet_value AS value, COUNT(*) AS cnt, MIN(once.object_id) AS one, NULL AS lo, NULL AS hi
+                    FROM (SELECT DISTINCT idx.object_id, idx.facet_name, idx.facet_value
+                        FROM filtered STRAIGHT_JOIN {$table} idx ON idx.object_id = filtered.object_id
+                        WHERE idx.facet_name IN ({$in( $lists )}) {$and}) AS once
+                    GROUP BY once.facet_name, once.facet_value",
+                'params' => $lists,
+            ];
+        }
+        if ( $ranges !== [] ) {
+            $parts[] = [
+                'sql'    => "SELECT {$place} AS place, idx.facet_name AS facet, NULL AS value, NULL AS cnt, NULL AS one, MIN(idx.facet_numeric) AS lo, MAX(idx.facet_numeric) AS hi
+                    FROM filtered STRAIGHT_JOIN {$table} idx ON idx.object_id = filtered.object_id
+                    WHERE idx.facet_name IN ({$in( $ranges )}) AND idx.facet_numeric IS NOT NULL {$and}
+                    GROUP BY idx.facet_name",
+                'params' => $ranges,
+            ];
+        }
+        return $parts;
+    }
+
+    /**
+     * Counting value by value: which objects of the selection have it. The ends
+     * of a range are the first and the last of them in the order of the index.
+     *
+     * @param int                                      $place    As in by_object().
+     * @param list<string>                             $lists
+     * @param list<string>                             $ranges
+     * @param bool                                     $selected Whether there is a selection.
+     * @param string                                   $only     As in by_object().
+     * @param array{sql: string, params: list<mixed>} $hidden   What to leave out, if there is no selection that has done it.
+     * @return list<array{sql: string, params: list<mixed>}>
+     */
+    private static function by_value( string $table, int $place, array $lists, array $ranges, bool $selected, string $only, array $hidden ): array {
+        $join  = $selected ? 'STRAIGHT_JOIN filtered ON filtered.object_id = idx.object_id' . ( $only === '' ? '' : " AND {$only}" ) : '';
+        $and   = $hidden['sql'] === '' ? '' : "AND {$hidden['sql']}";
+        $parts = [];
+        foreach ( $lists as $name ) {
+            $parts[] = [
+                'sql'    => "SELECT {$place} AS place, idx.facet_name AS facet, idx.facet_value AS value, COUNT(DISTINCT idx.object_id) AS cnt, MIN(idx.object_id) AS one, NULL AS lo, NULL AS hi
+                    FROM {$table} idx USE INDEX (facet_lookup) {$join}
+                    WHERE idx.facet_name = %s {$and}
+                    GROUP BY idx.facet_name, idx.facet_value",
+                'params' => [ $name, ...$hidden['params'] ],
+            ];
+        }
+        foreach ( $ranges as $name ) {
+            $end     = static fn( string $order ): string => "(SELECT idx.facet_numeric
+                    FROM {$table} idx USE INDEX (facet_numeric_range) {$join}
+                    WHERE idx.facet_name = %s AND idx.facet_numeric IS NOT NULL {$and}
+                    ORDER BY idx.facet_numeric {$order} LIMIT 1)";
+            $parts[] = [
+                'sql'    => "SELECT {$place} AS place, %s AS facet, NULL AS value, NULL AS cnt, NULL AS one, {$end( 'ASC' )} AS lo, {$end( 'DESC' )} AS hi",
+                'params' => [ $name, $name, ...$hidden['params'], $name, ...$hidden['params'] ],
+            ];
+        }
+        return $parts;
     }
 
     /** Notice when the last query failed, so that what came of it is not remembered. */

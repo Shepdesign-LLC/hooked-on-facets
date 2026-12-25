@@ -9,6 +9,7 @@ namespace HookedOnFacets\Tests;
 
 use Brain\Monkey;
 use Brain\Monkey\Functions;
+use HookedOnFacets\Filter\Resolver;
 use HookedOnFacets\Tests\Support\SqliteWpdb;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
 use PHPUnit\Framework\TestCase;
@@ -97,7 +98,7 @@ final class UninstallTest extends TestCase {
     }
 
     /** What is left of the plugin's options after it was deleted. */
-    private function options_left( bool $opted_in ): array {
+    private function options_left( bool $opted_in, ?callable $delete_transient = null ): array {
         $options = array_fill_keys( HOF_UNINSTALL_OPTIONS, 'something' );
         $options['hof_uninstall_remove_data'] = $opted_in;
         Functions\when( 'is_multisite' )->justReturn( false );
@@ -110,6 +111,9 @@ final class UninstallTest extends TestCase {
         } );
         foreach ( [ 'delete_metadata', 'delete_transient', 'wp_unschedule_hook' ] as $function ) {
             Functions\when( $function )->justReturn( true );
+        }
+        if ( $delete_transient !== null ) {
+            Functions\when( 'delete_transient' )->alias( $delete_transient );
         }
         $GLOBALS['wpdb'] = new SqliteWpdb();
 
@@ -127,6 +131,21 @@ final class UninstallTest extends TestCase {
         self::assertSame( [], $this->options_left( true ) );
         $this->expectException( \PDOException::class );
         $GLOBALS['wpdb']->indexed( 'color', 'red' );
+    }
+
+    /** The list is written by hand there too, because the plugin's classes are not loaded then. */
+    public function test_and_so_do_all_remembered_numbers(): void {
+        $forgotten = [ 'by the plugin' => [], 'on uninstall' => [] ];
+        $by        = 'on uninstall';
+        $this->options_left( true, static function ( string $name ) use ( &$forgotten, &$by ): bool {
+            $forgotten[ $by ][] = $name;
+            return true;
+        } );
+        $by = 'by the plugin';
+        Resolver::forget_numbers();
+
+        self::assertCount( 2 * Resolver::PLACES, $forgotten['by the plugin'] );
+        self::assertSame( [], array_diff( $forgotten['by the plugin'], $forgotten['on uninstall'] ) );
     }
 
     /** Each site of a network keeps its data until its own owner says otherwise. */

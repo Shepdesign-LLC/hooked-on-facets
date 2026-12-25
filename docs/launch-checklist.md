@@ -6,7 +6,11 @@ Internal runway for taking Hooked on Facets to a paid product. Status reflects t
 ## ✅ Done (code side)
 
 - [x] Feature-complete: 16 facet types, INTERSECT resolver, AND/OR matching, cache.
-- [x] Performance gates met (~54ms p95 ids / ~63ms full / ~19s reindex on 100k).
+- [x] Performance: index 100k products within 60s (23s). A rebuild over a full index takes
+      49 to 63s.
+- [ ] Performance: 50ms per filter on 100k products. Met for narrow filters whose numbers
+      are remembered. The first page with a filter takes 64 to 386ms, see
+      [Architecture](Architecture#measured-baseline).
 - [x] Sources: WooCommerce, ACF, Meta Box, Pods. Builders: Gutenberg, Elementor,
       Bricks, Breakdance, Divi.
 - [x] Licensing: Pro licenses through Creem via the Shepdesign license server
@@ -50,7 +54,7 @@ Internal runway for taking Hooked on Facets to a paid product. Status reflects t
 
 1. **Hero** — "Sub-50ms faceted filtering for WooCommerce at 100k+ products." CTA.
 2. **The problem** — slow meta-query filtering / crawl bloat / clunky builders.
-3. **Speed proof** — the benchmark table (`resolve_ids` 54ms, reindex 19s).
+3. **Speed proof**: the table under [Measured baseline](Architecture#measured-baseline).
 4. **Facet showcase** — the standout types (swipe deck, visual DNA, matrix, AI ask).
 5. **Builder support** — logos: Gutenberg, Elementor, Bricks, Breakdance, Divi.
 6. **Sources** — WooCommerce, ACF, Meta Box, Pods.

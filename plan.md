@@ -205,6 +205,14 @@ Net-new value beyond the original roadmap.
   (7.5×)**, so `resolve()` p95 went **~465ms → ~63ms** *uncached*. `COUNT(DISTINCT
   object_id)` is retained (not `COUNT(*)`) so multi-row-per-object meta facets
   still count each object once. SQL shape locked by a `ResolverTest` case.
+- [x] **Counts on broad filters**: the 63ms above did not hold for every filter.
+  On 100k products, IDs and counts together took 1,768ms for "in stock", 447ms
+  for five filters, 448ms without a filter and 194ms for one brand, uncached
+  (median). Now 386, 216, 136 and 64ms: one query for all facets, counted
+  through the objects or the values, whichever is fewer steps, and an index
+  with all a count reads. Slow counts are kept in transients until the index
+  changes. Same answers as before on several hundred random filters.
+  `bin/benchmark.sh` had measured the per-request memory, not the database.
 - [x] **Pretty faceted URLs** — opt-in `/shop/filter/brand/nike/` paths on the
   shop and product category/tag/attribute archives, with canonical ordering,
   301s from legacy/non-canonical URLs, hard 404s for unresolvable paths, and

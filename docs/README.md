@@ -2,7 +2,8 @@
 
 Ultra-modern faceted search and filtering for WordPress + WooCommerce, by
 [Shepdesign, LLC](https://shepdesign.com). Sub-50ms filter queries on 100k+ product
-catalogs, with a no-code facet builder.
+catalogs, with a no-code facet builder. What that means in numbers, and where it takes
+longer, is in the [measured baseline](Architecture#measured-baseline).
 
 These docs live in the repository, so they travel with each release and are
 reviewed in pull requests. The [wiki](https://github.com/Shepdesign-LLC/hooked-on-facets/wiki)

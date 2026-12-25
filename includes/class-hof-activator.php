@@ -21,7 +21,7 @@ final class Activator {
     public const TABLE = 'hof_index';
 
     /** Bump when the schema changes; triggers re-run of dbDelta on upgrade. */
-    public const DB_VERSION = '1.2.0';
+    public const DB_VERSION = '1.3.0';
 
     /** Option key storing the installed schema version. */
     public const DB_VERSION_OPTION = 'hof_db_version';
@@ -151,6 +151,20 @@ final class Activator {
 
         require_once ABSPATH . 'wp-admin/includes/upgrade.php';
         dbDelta( $sql );
+        self::drop_replaced_index( $wpdb->prefix . self::TABLE );
+    }
+
+    /**
+     * Up to 1.2.0 the table had an index object_facet. object_values begins with
+     * the same columns, and dbDelta() only ever adds, so two would be kept up to
+     * date on every save for the use of one.
+     */
+    private static function drop_replaced_index( string $table ): void {
+        global $wpdb;
+        $has = static fn( string $index ): bool => $wpdb->get_var( $wpdb->prepare( 'SHOW INDEX FROM %i WHERE Key_name = %s', $table, $index ) ) !== null;
+        if ( $has( 'object_facet' ) && $has( 'object_values' ) ) {
+            $wpdb->query( $wpdb->prepare( 'ALTER TABLE %i DROP INDEX object_facet', $table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.SchemaChange -- the plugin's own table.
+        }
     }
 
     /**
@@ -190,6 +204,11 @@ final class Activator {
      *   Leg scans on the resolver hot path become index-only — no row lookup
      *   to fetch object_id from the heap.
      *
+     * Why object_values has all that a count reads:
+     *   The numbers next to the options go through the objects of a selection.
+     *   Without the value in the index, each step is a jump into the table, and
+     *   a broad filter on a large store makes hundreds of thousands of them.
+     *
      * Why visual_dna_lookup leads with facet_name:
      *   Narrows to the single synthetic facet_name so the resolver only
      *   scans rows that actually carry LAB data.
@@ -214,7 +233,7 @@ final class Activator {
             PRIMARY KEY  (id),
             KEY facet_lookup        (facet_name, facet_value, object_id),
             KEY facet_numeric_range (facet_name, facet_numeric, object_id),
-            KEY object_facet        (object_id, facet_name),
+            KEY object_values       (object_id, facet_name, facet_value, facet_numeric),
             KEY object_type         (object_type, object_id),
             KEY term_lookup         (term_id),
             KEY visual_dna_lookup   (facet_name, lab_l)

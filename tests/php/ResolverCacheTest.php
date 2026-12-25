@@ -32,6 +32,10 @@ final class ResolverCacheTest extends TestCase {
     /** @var array<int, array<string, mixed>> */
     private array $facets = [ [ 'name' => 'brand', 'kind' => 'taxonomy', 'display' => 'checkbox', 'settings' => [] ] ];
 
+    /** Rows of a counting query: one for an option, one for the ends of a range. */
+    private const BRAND = [ 'place' => '0', 'facet' => 'brand', 'value' => 'acme', 'display' => 'Acme', 'cnt' => '3', 'lo' => null, 'hi' => null ];
+    private const PRICE = [ 'place' => '0', 'facet' => 'price', 'value' => null, 'display' => null, 'cnt' => null, 'lo' => '5', 'hi' => '9' ];
+
     /** The wpdb method that fails, and how: with an 'error', or with a connection that is 'gone' for good. */
     private string $failing = '';
     private string $trouble = '';
@@ -49,6 +53,10 @@ final class ResolverCacheTest extends TestCase {
             $this->cache["$group:$key"] = $value;
             return true;
         } );
+
+        // Slow answers are kept in the database too: see ResolverNumbersTest.
+        Functions\when( 'get_transient' )->justReturn( false );
+        Functions\when( 'set_transient' )->justReturn( true );
 
         // Index version read from a test field.
         Functions\when( 'get_option' )->alias( function ( $name, $default = false ) {
@@ -99,7 +107,7 @@ final class ResolverCacheTest extends TestCase {
     }
 
     public function test_the_page_before_any_filter_is_remembered_too(): void {
-        $GLOBALS['wpdb']->shouldReceive( 'get_results' )->once()->andReturn( [ [ 'value' => 'acme', 'display' => 'Acme', 'cnt' => 3 ] ] );
+        $GLOBALS['wpdb']->shouldReceive( 'get_results' )->once()->andReturn( [ self::BRAND ] );
 
         $first = ( new Resolver() )->resolve( [] );
 
@@ -121,11 +129,11 @@ final class ResolverCacheTest extends TestCase {
     #[DataProvider( 'trouble' )]
     public function test_neither_is_a_page_with_counts_when_one_of_its_queries_failed( string $trouble ): void {
         $this->facets[] = [ 'name' => 'price', 'kind' => 'meta', 'display' => 'range', 'settings' => [] ];
-        $GLOBALS['wpdb']->shouldReceive( 'get_results' )->andReturnUsing( fn() => $this->answer( 'get_results', [ [ 'value' => 'acme', 'display' => 'Acme', 'cnt' => 3 ] ], [] ) );
-        $GLOBALS['wpdb']->shouldReceive( 'get_row' )->andReturnUsing( fn() => $this->answer( 'get_row', [ 'lo' => '5', 'hi' => '9' ], null ) );
+        $GLOBALS['wpdb']->shouldReceive( 'get_results' )->andReturnUsing( fn() => $this->answer( 'get_results', [ self::BRAND, self::PRICE ], [] ) );
+        $GLOBALS['wpdb']->shouldReceive( 'get_var' )->andReturnUsing( fn() => $this->answer( 'get_var', [ '3' ], null )[0] ?? null );
         $this->trouble = $trouble;
 
-        foreach ( [ 'get_col', 'get_results', 'get_row' ] as $method ) {
+        foreach ( [ 'get_col', 'get_results', 'get_var' ] as $method ) {
             $this->cache   = [];
             $this->failing = $method;
             ( new Resolver() )->resolve( [ 'brand' => [ 'acme' ] ] );

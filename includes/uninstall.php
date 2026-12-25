@@ -13,7 +13,7 @@
  *   - the wp_hof_index table
  *   - every option the plugin stores (HOF_UNINSTALL_OPTIONS)
  *   - swatch colors and images on terms
- *   - the `hof_facet_counts` transient
+ *   - the `hof_facet_counts` and `hof_numbers_*` transients
  *   - any scheduled `hof_background_reindex` events (Action Scheduler + wp_cron)
  *
  * Multisite: every site's data is per-blog, so cleanup runs once per site
@@ -88,6 +88,10 @@ function hof_uninstall_cleanup_current_site(): void {
 
     // Drop any short-lived caches we own.
     delete_transient( 'hof_facet_counts' );
+    for ( $hof_place = 0; $hof_place < 32; $hof_place++ ) {
+        delete_transient( "hof_numbers_{$hof_place}" );
+        delete_transient( "hof_numbers_all_{$hof_place}" );
+    }
 
     // Clear any pending background-reindex chunks under both schedulers. They
     // carry a job id, so they are found by hook alone.

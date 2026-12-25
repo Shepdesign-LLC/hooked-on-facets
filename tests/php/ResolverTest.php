@@ -185,12 +185,11 @@ final class ResolverTest extends TestCase {
 
     // ── drill-down counts SQL shape ──────────────────────────────────────────
 
-    public function test_counts_group_by_value_only_with_min_display(): void {
-        // The counts query must GROUP BY facet_value alone (the covering-index
-        // column) and pick the display via MIN — grouping by the 191-char
-        // facet_display too bloated the temp table (454ms → 60ms when dropped).
+    public function test_counting_reads_no_names(): void {
+        // No index holds the names of the options, so a count that reads them
+        // fetches a row for each product. They are looked up once per option.
         // resolve() with one facet leaves an empty partial state for that facet,
-        // so its count query has no subquery to join: the last prepare() call.
+        // so its count query has no selection to join: the last prepare() call.
         $this->withFacets( [
             [ 'name' => 'brand', 'kind' => 'taxonomy', 'display' => 'checkbox', 'settings' => [] ],
         ] );
@@ -198,8 +197,8 @@ final class ResolverTest extends TestCase {
         ( new Resolver() )->resolve( [ 'brand' => [ 'acme' ] ] );
 
         $sql = $this->captured['sql'];
-        self::assertStringContainsString( 'MIN(idx.facet_display)', $sql );
-        self::assertMatchesRegularExpression( '/GROUP BY idx\.facet_value\s+ORDER/', $sql );
+        self::assertStringNotContainsString( 'idx.facet_display', $sql );
+        self::assertStringContainsString( 'GROUP BY idx.facet_name, idx.facet_value)', $sql );
         self::assertStringNotContainsString( 'JOIN', $sql );
         // Still counts each object once, not each row.
         self::assertStringContainsString( 'COUNT(DISTINCT idx.object_id)', $sql );

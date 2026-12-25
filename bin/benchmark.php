@@ -1,17 +1,23 @@
 <?php
 /**
- * Benchmark — measures HOF perf against the plan.md gates.
+ * Benchmark: how long the filters take on this store.
  *
- * What it tests:
+ * What it measures:
  *   1. Setup snapshot (product count, index row count, configured facets)
- *   2. Optional: full reindex time (≤60s gate)
- *   3. Resolver::resolve_ids() p50/p95/p99 on a 5-facet intersect (≤50ms p95 gate)
- *   4. Resolver::resolve() — same plus drill-down counts (real /filter cost)
- *   5. Query count per call (no-N+1 gate: should be 1 + N facets, not more)
- *   6. EXPLAIN ANALYZE on the resolver hot path
+ *   2. Optional: full reindex time (60 s gate)
+ *   3. Four filters, from none to a value nearly every product has. For each:
+ *      finding the products, the numbers next to the options, and both, which
+ *      is what a shopper waits for (50 ms gate at the 95th percentile)
+ *   4. The same on the pages after the first one, when slow numbers are remembered
+ *   5. Queries per call (no-N+1 gate: they grow with the filters, never with the products)
+ *   6. EXPLAIN ANALYZE of the slowest query
  *
- * Assumes warm MySQL buffer pool — a `--warmup N` phase populates it before
- * measurement. To benchmark cold cache, restart MySQL between runs.
+ * Within one request the resolver remembers its answers. That is switched off
+ * here and each call gets a resolver of its own, or all calls but the first
+ * would measure memory.
+ *
+ * Assumes a warm MySQL buffer pool: a `--warmup N` phase populates it before
+ * measurement. To benchmark a cold cache, restart MySQL between runs.
  *
  * Invoke via:
  *   wp eval "require '/path/to/benchmark.php'; hof_benchmark_run([...]);"
@@ -29,8 +35,8 @@ if ( ! function_exists( 'hof_benchmark_run' ) ) :
  * @param array{iterations?: int, warmup?: int, reindex?: bool, explain?: bool} $opts
  */
 function hof_benchmark_run( array $opts = [] ): void {
-    $iterations = max( 10, (int) ( $opts['iterations'] ?? 200 ) );
-    $warmup     = max( 0,  (int) ( $opts['warmup'] ?? 10 ) );
+    $iterations = max( 10, (int) ( $opts['iterations'] ?? 20 ) );
+    $warmup     = max( 1,  (int) ( $opts['warmup'] ?? 2 ) );
     $do_reindex = (bool) ( $opts['reindex'] ?? false );
     $do_explain = (bool) ( $opts['explain'] ?? true );
 
@@ -48,32 +54,34 @@ function hof_benchmark_run( array $opts = [] ): void {
         hof_benchmark_reindex();
     }
 
-    $filter = hof_benchmark_build_filter();
-    if ( empty( $filter ) ) {
+    $cases = hof_benchmark_cases();
+    if ( empty( $cases ) ) {
         echo "\n⚠ No facets configured or index is empty. Configure facets and run reindex first:\n";
         echo "    wp option update hof_facets '<json>' --format=json\n";
         echo "    wp eval '\\HookedOnFacets\\Plugin::instance()->make(\\HookedOnFacets\\Indexer::class)->reindex_all();'\n\n";
         return;
     }
 
-    echo "\nFilter under test:\n";
-    echo '  ' . wp_json_encode( $filter ) . "\n";
-
-    $resolver = \HookedOnFacets\Plugin::instance()->make( \HookedOnFacets\Filter\Resolver::class );
-
-    // Warmup — populates def cache + warms MySQL buffer pool.
-    for ( $i = 0; $i < $warmup; $i++ ) {
-        $resolver->resolve( $filter );
+    echo "\nFilters under test:\n";
+    foreach ( $cases as $name => $filter ) {
+        printf( "  %-14s %s\n", $name, wp_json_encode( (object) $filter ) );
     }
 
-    hof_benchmark_time_resolve_ids( $resolver, $filter, $iterations );
-    hof_benchmark_time_resolve_full( $resolver, $filter, $iterations );
-    hof_benchmark_query_count( $resolver, $filter );
+    $remember = false;
+    $switch   = static function () use ( &$remember ): bool {
+        return $remember;
+    };
+    add_filter( 'hof_resolver_cache_enabled', $switch, PHP_INT_MAX );
 
+    hof_benchmark_time( 'The first page after a change to the index', $cases, $iterations, $warmup );
+    hof_benchmark_query_count( $cases );
     if ( $do_explain ) {
-        hof_benchmark_explain( $resolver, $filter );
+        hof_benchmark_explain( $cases );
     }
+    $remember = true;
+    hof_benchmark_time( 'Pages after that', $cases, $iterations, $warmup, true );
 
+    remove_filter( 'hof_resolver_cache_enabled', $switch, PHP_INT_MAX );
     echo "\n" . str_repeat( '=', 60 ) . "\n";
 }
 
@@ -109,6 +117,39 @@ function hof_benchmark_reindex(): void {
     printf( "  Total:    %.2fs\n", $elapsed );
     printf( "  Rate:     %s objects/sec\n", number_format( $count / max( $elapsed, 0.001 ) ) );
     printf( "  GATE:     ≤60s — %s\n", $elapsed <= 60.0 ? 'PASS' : 'FAIL' );
+}
+
+/**
+ * Four filters that differ in how much of the store they leave: from none, over
+ * one value, to one that nearly every product has.
+ *
+ * @return array<string, array<string, mixed>>
+ */
+function hof_benchmark_cases(): array {
+    global $wpdb;
+    $table = $wpdb->prefix . \HookedOnFacets\Activator::TABLE;
+    $all   = hof_benchmark_build_filter();
+    $lists = array_filter( $all, static fn( array $wanted ): bool => array_is_list( $wanted ) );
+    if ( $lists === [] ) {
+        return [];
+    }
+
+    $options = $wpdb->get_results( $wpdb->prepare(
+        "SELECT facet_name, facet_value, COUNT(DISTINCT object_id) AS products FROM {$table}
+         WHERE facet_name IN (" . implode( ', ', array_fill( 0, count( $lists ), '%s' ) ) . ')
+         GROUP BY facet_name, facet_value ORDER BY products DESC',
+        array_keys( $lists )
+    ), ARRAY_A );
+    $values  = array_count_values( array_column( $options, 'facet_name' ) );
+    arsort( $values );
+    $finest  = (string) array_key_first( $values );
+
+    return [
+        'no filter'      => [],
+        'one value'      => [ $finest => [ $lists[ $finest ][0] ] ],
+        'every filter'   => $all,
+        'broadest value' => [ $options[0]['facet_name'] => [ $options[0]['facet_value'] ] ],
+    ];
 }
 
 /**
@@ -168,109 +209,102 @@ function hof_benchmark_build_filter(): array {
 }
 
 /**
- * @param array<string, mixed> $filter
+ * Time every case, with a new resolver for each call.
+ *
+ * @param array<string, array<string, mixed>> $cases
+ * @param bool                                $new_page Empty the object cache before each call, as at the start of a page.
  */
-function hof_benchmark_time_resolve_ids( $resolver, array $filter, int $iterations ): void {
-    $times = [];
-    for ( $i = 0; $i < $iterations; $i++ ) {
-        $start = microtime( true );
-        $resolver->resolve_ids( $filter );
-        $times[] = ( microtime( true ) - $start ) * 1000;
-    }
+function hof_benchmark_time( string $title, array $cases, int $iterations, int $warmup, bool $new_page = false ): void {
+    $resolver = static fn() => new \HookedOnFacets\Filter\Resolver();
+    $numbers  = new ReflectionMethod( \HookedOnFacets\Filter\Resolver::class, 'resolve_counts' );
+    $parts    = [
+        'products' => static fn( array $filter ) => $resolver()->resolve_ids( $filter ),
+        'numbers'  => static fn( array $filter ) => $numbers->invoke( $resolver(), $filter, [], [], null ),
+        'both'     => static fn( array $filter ) => $resolver()->resolve( $filter ),
+    ];
 
-    hof_benchmark_print_stats(
-        sprintf( 'Resolver::resolve_ids() — IDs only, %d-facet intersect', count( $filter ) ),
-        $times,
-        50.0
-    );
+    echo "\n{$title} ({$iterations} calls each, median / 95th percentile in ms):\n";
+    printf( "  %-14s %19s %19s %19s   %s\n", '', 'finding products', 'the numbers', 'both', 'GATE: both, p95 ≤ 50 ms' );
+    foreach ( $cases as $name => $filter ) {
+        for ( $i = 0; $i < $warmup; $i++ ) {
+            $resolver()->resolve( $filter );
+        }
+        printf( '  %-14s', $name );
+        $p95 = 0.0;
+        foreach ( $parts as $work ) {
+            $times = [];
+            for ( $i = 0; $i < $iterations; $i++ ) {
+                if ( $new_page ) {
+                    wp_cache_flush_runtime();
+                    get_option( \HookedOnFacets\Filter\Resolver::VERSION_OPTION );
+                }
+                $start   = hrtime( true );
+                $work( $filter );
+                $times[] = ( hrtime( true ) - $start ) / 1e6;
+            }
+            sort( $times );
+            $p95 = $times[ (int) ceil( $iterations * 0.95 ) - 1 ];
+            printf( ' %8.1f / %8.1f', $times[ intdiv( $iterations, 2 ) ], $p95 );
+        }
+        printf( "   %s\n", $p95 <= 50.0 ? 'PASS' : 'FAIL' );
+    }
 }
 
 /**
- * @param array<string, mixed> $filter
+ * One query finds the products. The numbers take one for all facets without a
+ * filter of their own and one for each that has one, and at most one more per
+ * filter to see how much it leaves.
+ *
+ * @param array<string, array<string, mixed>> $cases
  */
-function hof_benchmark_time_resolve_full( $resolver, array $filter, int $iterations ): void {
-    $times = [];
-    for ( $i = 0; $i < $iterations; $i++ ) {
-        $start = microtime( true );
-        $resolver->resolve( $filter );
-        $times[] = ( microtime( true ) - $start ) * 1000;
-    }
-
-    hof_benchmark_print_stats(
-        'Resolver::resolve() — IDs + drill-down counts (the /filter cost)',
-        $times,
-        null
-    );
-}
-
-/**
- * @param array<string, mixed> $filter
- */
-function hof_benchmark_query_count( $resolver, array $filter ): void {
+function hof_benchmark_query_count( array $cases ): void {
     global $wpdb;
-
-    // Per-call query counts. resolve() runs after resolve_ids() so the
-    // resolver's defs cache is warm — we're measuring SQL queries only.
-    $before = $wpdb->num_queries;
-    $resolver->resolve_ids( $filter );
-    $ids_q = $wpdb->num_queries - $before;
-
-    $before = $wpdb->num_queries;
-    $resolver->resolve( $filter );
-    $full_q = $wpdb->num_queries - $before;
-
-    $facets_count = count( (array) get_option( \HookedOnFacets\Indexer::OPTION_FACETS, [] ) );
-    $expected     = 1 + $facets_count;
-
-    echo "\nQuery counts per call:\n";
-    printf( "  resolve_ids():        %d query%s\n",  $ids_q,  $ids_q  === 1 ? '' : 's' );
-    printf( "  resolve() (full):     %d queries  (expected 1 ids + %d counts = %d)\n",
-        $full_q, $facets_count, $expected );
-
-    $verdict = $full_q === $expected ? 'PASS' : sprintf( 'FAIL — got %d, expected %d', $full_q, $expected );
-    printf( "  GATE: no N+1          — %s\n", $verdict );
+    echo "\nQueries per call:\n";
+    foreach ( $cases as $name => $filter ) {
+        $before = $wpdb->num_queries;
+        ( new \HookedOnFacets\Filter\Resolver() )->resolve( $filter );
+        $asked = $wpdb->num_queries - $before;
+        $most  = 2 + 2 * count( $filter );
+        printf( "  %-14s %3d   GATE: no N+1, at most %d: %s\n", $name, $asked, $most, $asked <= $most ? 'PASS' : 'FAIL' );
+    }
 }
 
 /**
- * Capture the actual SQL the Resolver emits, then EXPLAIN ANALYZE it.
+ * EXPLAIN ANALYZE the slowest query of all cases, as the resolver sent it.
  *
- * Needs SAVEQUERIES on. We define it on the fly — works for queries that
- * run after this point, which is exactly what we measure.
+ * Needs SAVEQUERIES on. We define it on the fly, which works for queries that
+ * run after this point, and those are the ones we look at.
  *
- * @param array<string, mixed> $filter
+ * @param array<string, array<string, mixed>> $cases
  */
-function hof_benchmark_explain( $resolver, array $filter ): void {
+function hof_benchmark_explain( array $cases ): void {
     global $wpdb;
 
     if ( ! defined( 'SAVEQUERIES' ) ) {
         define( 'SAVEQUERIES', true );
     }
     if ( ! SAVEQUERIES ) {
-        echo "\nEXPLAIN: skipped — define('SAVEQUERIES', true) in wp-config.php to enable.\n";
+        echo "\nEXPLAIN: skipped. Set define('SAVEQUERIES', true) in wp-config.php to enable.\n";
         return;
     }
 
-    // $wpdb->queries is null until SAVEQUERIES was true at the first executed
-    // query. We may have just enabled it; force an array so count/slice work.
-    if ( ! is_array( $wpdb->queries ) ) {
-        $wpdb->queries = [];
+    $wpdb->queries = [];
+    foreach ( $cases as $filter ) {
+        ( new \HookedOnFacets\Filter\Resolver() )->resolve( $filter );
     }
-
-    $before = count( $wpdb->queries );
-    $resolver->resolve_ids( $filter );
-    $emitted = array_slice( $wpdb->queries, $before );
-    if ( empty( $emitted ) ) {
-        echo "\nEXPLAIN: no query captured (resolver returned early).\n";
+    if ( empty( $wpdb->queries ) ) {
+        echo "\nEXPLAIN: no query captured.\n";
         return;
     }
 
     // [0] is the SQL string, [1] is the time, [2] is the call stack.
-    $sql = $emitted[0][0];
+    $took = array_column( $wpdb->queries, 1 );
+    $sql  = $wpdb->queries[ array_search( max( $took ), $took, true ) ][0];
 
-    echo "\nEXPLAIN ANALYZE — resolver hot path:\n";
+    printf( "\nEXPLAIN ANALYZE of the slowest query (%.0f ms):\n", max( $took ) * 1000 );
     $rows = $wpdb->get_results( 'EXPLAIN ANALYZE ' . $sql, ARRAY_N );
     if ( empty( $rows ) ) {
-        echo "  (no output — MySQL < 8.0.18?)\n";
+        echo "  (no output: MySQL older than 8.0.18, or MariaDB?)\n";
         return;
     }
     foreach ( $rows as $row ) {
@@ -278,29 +312,6 @@ function hof_benchmark_explain( $resolver, array $filter ): void {
         foreach ( explode( "\n", (string) ( $row[0] ?? '' ) ) as $line ) {
             echo '  ' . $line . "\n";
         }
-    }
-}
-
-/**
- * @param float[] $times Milliseconds.
- */
-function hof_benchmark_print_stats( string $label, array $times, ?float $gate_p95 ): void {
-    sort( $times );
-    $n    = count( $times );
-    $p50  = $times[ (int) ( $n * 0.50 ) ];
-    $p95  = $times[ (int) ( $n * 0.95 ) ];
-    $p99  = $times[ (int) min( $n - 1, $n * 0.99 ) ];
-    $mean = array_sum( $times ) / $n;
-
-    echo "\n{$label} ({$n} iterations):\n";
-    printf(
-        "  p50: %6.2fms   p95: %6.2fms   p99: %6.2fms   mean: %6.2fms   min: %6.2fms   max: %6.2fms\n",
-        $p50, $p95, $p99, $mean, $times[0], $times[ $n - 1 ]
-    );
-
-    if ( $gate_p95 !== null ) {
-        $verdict = $p95 <= $gate_p95 ? 'PASS' : 'FAIL';
-        printf( "  GATE: p95 ≤ %.0fms     — %s\n", $gate_p95, $verdict );
     }
 }
 

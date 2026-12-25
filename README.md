@@ -7,6 +7,10 @@ The promise: **sub-50ms filter queries on 100k+ product catalogs**, paired with
 UI inventions legacy faceting plugins don't ship, and an admin where a non-PHP
 developer can define and place facets without touching code.
 
+Measured on 100,000 products, a filter takes 64 to 386 ms on the first page that
+uses it and 2 to 57 ms after that, until a product changes. See the
+[measured baseline](docs/architecture.md#measured-baseline).
+
 ## Features
 
 - **16 facet types** — checkbox, radio, dropdown, toggle, hierarchy, range, date

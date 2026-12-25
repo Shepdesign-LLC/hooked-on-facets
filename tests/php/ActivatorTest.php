@@ -10,6 +10,7 @@ namespace HookedOnFacets\Tests;
 use Brain\Monkey;
 use Brain\Monkey\Functions;
 use HookedOnFacets\Activator;
+use HookedOnFacets\Tests\Support\FakePrepare;
 use Mockery;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -94,6 +95,37 @@ final class ActivatorTest extends TestCase {
         self::assertSame( '', $this->notice( 'edit-product' ), 'Another screen.' );
         self::assertSame( '', $this->notice( null ), 'No screen at all.' );
         self::assertSame( '', $this->notice( 'plugins', false ), 'Somebody who cannot do anything about it.' );
+    }
+
+    // ── the index that another one replaced ──────────────────────────────
+
+    /** @param string[] $has */
+    #[DataProvider( 'indexes' )]
+    public function test_the_replaced_index_goes_once_the_new_one_is_there( array $has, bool $goes ): void {
+        Functions\expect( 'dbDelta' )->once();
+        $changed = [];
+        $wpdb    = $GLOBALS['wpdb'] = Mockery::mock();
+        $wpdb->prefix = 'wp_';
+        $wpdb->shouldReceive( 'get_charset_collate' )->andReturn( '' );
+        $wpdb->shouldReceive( 'prepare' )->andReturnUsing( static fn( string $sql, mixed ...$args ): string => FakePrepare::sql( $sql, $args ) );
+        $wpdb->shouldReceive( 'get_var' )->andReturnUsing( static fn( string $sql ): ?string => preg_match( "/Key_name = '(\\w+)'/", $sql, $index ) && in_array( $index[1], $has, true ) ? 'wp_hof_index' : null );
+        $wpdb->shouldReceive( 'query' )->andReturnUsing( static function ( string $sql ) use ( &$changed ): bool {
+            $changed[] = $sql;
+            return true;
+        } );
+
+        Activator::install_index_table();
+
+        self::assertSame( $goes ? [ 'ALTER TABLE `wp_hof_index` DROP INDEX object_facet' ] : [], $changed );
+    }
+
+    /** @return array<string, array{0: string[], 1: bool}> */
+    public static function indexes(): array {
+        return [
+            'an update'                        => [ [ 'object_facet', 'object_values' ], true ],
+            'a new site'                       => [ [ 'object_values' ], false ],
+            'an update that could not add one' => [ [ 'object_facet' ], false ],
+        ];
     }
 
     // ── a network site that is deleted ───────────────────────────────────

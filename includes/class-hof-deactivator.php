@@ -26,6 +26,7 @@ final class Deactivator {
 
         // Drop any short-lived caches we own.
         delete_transient( 'hof_facet_counts' );
+        Filter\Resolver::forget_numbers();
 
         // Drop HOF's pretty-URL rules before flushing — deactivation runs
         // after init, so extra_rules_top still carries them and a plain
