@@ -148,6 +148,15 @@ final class IndexerVisualDnaRowsTest extends TestCase {
         self::assertSame( [ 1, 2 ], $this->colored() );
     }
 
+    /** Rebuilds of 2.0.0 lost them, and it kept no record of what it had built. */
+    public function test_an_index_from_2_0_0_asks_for_a_reindex_once(): void {
+        self::assertSame( [ 'dna' => 'stale' ], ( new Indexer() )->build_states() );
+
+        ( new Indexer() )->reindex_all();
+
+        self::assertSame( [ 'dna' => 'current' ], ( new Indexer() )->build_states() );
+    }
+
     /** A shopper who places an order waits for this, and the picture is the same. */
     public function test_a_save_keeps_them_without_reading_the_picture_again(): void {
         ( new Indexer() )->reindex_all();

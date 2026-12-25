@@ -13,7 +13,8 @@ A repair release: filters now follow the store as it is, and the admin only says
 what is true.
 
 **After updating**, press **Reindex now** if the admin asks for it. A category
-tree needs it once, for its new parent counts. Relationship, user and term
+tree needs it once, for its new parent counts, and Visual DNA (Pro) once, for
+the colors that a reindex in 2.0.0 lost. Relationship, user and term
 facets from ACF, Meta Box or Pods need one more step: open the facet, pick
 another source and then its own again, save and reindex. If it used Match: All,
 set that again. Saving used to drop the setting that turns IDs into names, so
