@@ -60,10 +60,8 @@ final class MetaBox {
     /**
      * Suggest facet configs for the site's Meta Box fields.
      *
-     * Existing facets keyed by `name` are skipped so the result is net-new
-     * only. Each suggested field must already carry data (a taxonomy facet
-     * checks its taxonomy; everything else checks its postmeta key) so admins
-     * don't see facets for fields nothing has filled in.
+     * Only what the site has no facet for yet, and only fields somebody has
+     * filled in (see Suggestions).
      *
      * @param array<int, array<string, mixed>> $existing Currently configured facets.
      * @return array<int, array<string, mixed>>
@@ -73,37 +71,15 @@ final class MetaBox {
             return [];
         }
 
-        $taken = array_fill_keys(
-            array_filter( array_map(
-                static fn( $f ) => is_array( $f ) ? (string) ( $f['name'] ?? '' ) : '',
-                $existing
-            ) ),
-            true
-        );
-
-        $out  = [];
-        $seen = [];
+        $suggestions = new Suggestions( $existing );
         foreach ( $this->all_fields() as $field ) {
             $cfg = $this->map_field( is_array( $field ) ? $field : [] );
-            if ( $cfg === null ) {
-                continue;
+            if ( $cfg !== null ) {
+                $suggestions->add_field( $cfg );
             }
-            // De-dupe against existing facets and against a field that appears
-            // in more than one meta box (shared keys).
-            if ( isset( $taken[ $cfg['name'] ] ) || isset( $seen[ $cfg['name'] ] ) ) {
-                continue;
-            }
-            $has_data = ( $cfg['kind'] === 'taxonomy' )
-                ? $this->taxonomy_in_use( (string) $cfg['source'] )
-                : $this->meta_in_use( (string) $cfg['source'] );
-            if ( ! $has_data ) {
-                continue;
-            }
-            $seen[ $cfg['name'] ] = true;
-            $out[] = $cfg;
         }
 
-        return $out;
+        return $suggestions->all();
     }
 
     /**
@@ -266,21 +242,5 @@ final class MetaBox {
                 // for why each is deferred.
                 return null;
         }
-    }
-
-    private function meta_in_use( string $meta_key ): bool {
-        global $wpdb;
-        $hit = $wpdb->get_var( $wpdb->prepare(
-            "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key = %s LIMIT 1",
-            $meta_key
-        ) );
-        return $hit !== null;
-    }
-
-    private function taxonomy_in_use( string $taxonomy ): bool {
-        if ( ! taxonomy_exists( $taxonomy ) ) {
-            return false;
-        }
-        return (int) wp_count_terms( [ 'taxonomy' => $taxonomy, 'hide_empty' => true ] ) > 0;
     }
 }

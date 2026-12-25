@@ -19,7 +19,7 @@ declare(strict_types=1);
 
 namespace HookedOnFacets\Admin;
 
-use HookedOnFacets\Activator;
+use HookedOnFacets\Api\PostTypeSettings;
 use HookedOnFacets\Contracts\Bootable;
 use HookedOnFacets\Design\DesignTokens;
 use HookedOnFacets\Indexer;
@@ -36,6 +36,18 @@ final class MenuRegistrar implements Bootable {
     /** Script handles we tag as type="module" via script_loader_tag. */
     private const MODULE_HANDLES = [ 'hof-admin-main', 'hof-vite-client' ];
 
+    /**
+     * The mark's three planes on a 20px grid: path, color at rest, opacity when
+     * the menu item is current. Lit like the logo (light top, mid left, deep
+     * right). The vertical edges sit on whole pixels so they stay sharp on 1x
+     * displays. Shell.jsx draws the same paths in the app's header.
+     */
+    private const MARK_PLANES = [
+        [ 'M10 3.4L17 7.44L10 11.48L3 7.44Z', '#9A93EA', '1' ],
+        [ 'M3 7.44L10 11.48L10 19.57L3 15.52Z', '#7F77DD', '.72' ],
+        [ 'M17 7.44L17 15.52L10 19.57L10 11.48Z', '#534AB7', '.45' ],
+    ];
+
     public function register_hooks(): void {
         add_action( 'admin_menu',            [ $this, 'register_menu' ] );
         add_action( 'admin_enqueue_scripts', [ $this, 'enqueue_assets' ] );
@@ -43,19 +55,6 @@ final class MenuRegistrar implements Bootable {
     }
 
     public function register_menu(): void {
-        // Brand mark — three-plane isometric hexagon with a coral spark.
-        // See BRAND.md (brand kit repo) for the canonical SVG. WP renders
-        // this at 20px so we use a small-size variant: spark substantially
-        // enlarged (r=14 vs canonical 3.5) and centered well inside the
-        // hex apex, plus a tiny cream rim to separate it from the purple
-        // facet behind it at sub-pixel widths. Header logo is canonical.
-        $icon_svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72">'
-            . '<path d="M36 6L62 21L36 36L10 21Z" fill="#7F77DD"/>'
-            . '<path d="M10 21L10 51L36 66L36 36Z" fill="#3C3489"/>'
-            . '<path d="M62 21L62 51L36 66L36 36Z" fill="#534AB7"/>'
-            . '<circle cx="36" cy="14" r="14" fill="#D85A30" stroke="#F1EFE8" stroke-width="1.5"/>'
-            . '</svg>';
-
         // One top-level item and no submenu: the nine screens live in the
         // app's own rail, so WordPress's sidebar stays a single entry.
         add_menu_page(
@@ -64,17 +63,69 @@ final class MenuRegistrar implements Bootable {
             'manage_options',
             self::PAGE_SLUG,
             [ $this, 'render_page' ],
-            'data:image/svg+xml;base64,' . base64_encode( $icon_svg ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- inline SVG menu icon, the WordPress-documented data URI form.
+            // wp-admin sets $plugin_page before it builds the menu.
+            self::menu_icon( ( $GLOBALS['plugin_page'] ?? '' ) === self::PAGE_SLUG ),
             58
         );
     }
 
+    /**
+     * The brand mark for WordPress's menu, as a data URI.
+     *
+     * WordPress repaints base64 menu icons: svg-painter.js rewrites every
+     * double-quoted fill to one color from the admin color scheme, which turns
+     * a mark made of colored planes into a flat blob. Ours are single-quoted,
+     * so they stay as they are in every scheme:
+     *
+     *  - At rest the mark has its colors. The purples are one step lighter than
+     *    the logo's so the deep plane doesn't sink into a dark menu.
+     *  - On our own screen the item sits on the scheme's highlight color, where
+     *    purple is hard to see. The planes are white there and told apart by
+     *    opacity. The spark stays coral.
+     */
+    public static function menu_icon( bool $current ): string {
+        $planes = '';
+        foreach ( self::MARK_PLANES as [ $path, $color, $opacity ] ) {
+            $planes .= $current
+                ? sprintf( "<path d='%s' fill='#fff' fill-opacity='%s'/>", $path, $opacity )
+                : sprintf( "<path d='%s' fill='%s'/>", $path, $color );
+        }
+
+        $svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">'
+            . $planes
+            . "<circle cx='10' cy='2.6' r='2.1' fill='#D85A30'/>"
+            . '</svg>';
+
+        return 'data:image/svg+xml;base64,' . base64_encode( $svg ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- inline SVG menu icon, the WordPress-documented data URI form.
+    }
+
+    /**
+     * The white mark while the item is pointed at or has the keyboard focus,
+     * because WordPress gives it the highlight color then too. svg-painter.js
+     * sets the resting mark with !important, so no rule can replace it: it is
+     * shrunk away, and the white one is drawn in its place.
+     */
+    private static function highlight_css(): string {
+        $item = '#adminmenu #toplevel_page_' . self::PAGE_SLUG;
+        return sprintf(
+            '%1$s:hover .wp-menu-image, %1$s a:focus-visible .wp-menu-image { background-size: 0; }'
+            . ' %1$s:hover .wp-menu-image::before, %1$s a:focus-visible .wp-menu-image::before'
+            . ' { content: ""; display: block; height: 100%%; padding: 0; background: url("%2$s") center / 20px no-repeat; }',
+            $item,
+            self::menu_icon( true )
+        );
+    }
+
     public function render_page(): void {
-        // React owns everything inside. We only print the mount point.
-        echo '<div id="hof-admin-root" class="hof-admin"></div>';
+        // React owns everything inside. We only print the mount point. The app
+        // is English, so a right-to-left site must not mirror it.
+        echo '<div id="hof-admin-root" class="hof-admin" dir="ltr" lang="en"></div>';
     }
 
     public function enqueue_assets( string $hook ): void {
+        if ( current_user_can( 'manage_options' ) ) {
+            wp_add_inline_style( 'wp-admin', self::highlight_css() );
+        }
         if ( $hook !== 'toplevel_page_' . self::PAGE_SLUG ) {
             return;
         }
@@ -86,10 +137,15 @@ final class MenuRegistrar implements Bootable {
                 'restUrl'            => esc_url_raw( rest_url( 'hof/v1/' ) ),
                 'nonce'              => wp_create_nonce( 'wp_rest' ),
                 'facets'             => array_values( (array) get_option( Indexer::OPTION_FACETS, [] ) ),
+                // Sent back with every save, so two admins can't undo each other.
+                'facetsRevision'     => \HookedOnFacets\Plugin::instance()->make( Indexer::class )->facets_revision(),
                 'tokens'             => $tokens,
                 // Editable design tokens and site CSS (Design tokens screen).
                 'designTokens'       => DesignTokens::get(),
-                'productsIndexed'    => $this->count_indexed_products(),
+                'productsIndexed'    => Indexer::count_objects( 'product' ),
+                // Names for the types that are switched off: the index stats
+                // only name the ones they cover.
+                'postTypes'          => array_map( static fn( object $type ): string => (string) $type->labels->name, PostTypeSettings::registered() ),
                 'telemetry'          => $this->load_telemetry_snapshot(),
                 'version'            => HOF_VERSION,
                 // True when the HOF Pro add-on is active (unlocks the
@@ -272,16 +328,6 @@ final class MenuRegistrar implements Bootable {
         $cache   = is_array( $decoded ) ? $decoded : false;
 
         return is_array( $decoded ) ? $decoded : null;
-    }
-
-    /**
-     * Distinct objects in the HOF index — what the dashboard shows as
-     * "products indexed." Cheap covering scan on the wp_hof_index PK.
-     */
-    private function count_indexed_products(): int {
-        global $wpdb;
-        $table = $wpdb->prefix . Activator::TABLE;
-        return (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(DISTINCT object_id) FROM %i', $table ) );
     }
 
     /**

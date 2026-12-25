@@ -1,3 +1,5 @@
+import { displayLabel } from '../../lib/facets.js';
+import { isAvailable } from '../../lib/sources.js';
 import Tip from '../ui/Tip.jsx';
 
 // Type-specific controls, split the way the editor is: Behavior (how the
@@ -6,14 +8,14 @@ import Tip from '../ui/Tip.jsx';
 
 // Multi-value displays: a shopper can pick more than one value, so any/all
 // (OR/AND) matching is meaningful.
-const MULTI_VALUE = new Set(['checkbox', 'swatch', 'swiper']);
+export const MULTI_VALUE = new Set(['checkbox', 'swatch', 'swiper']);
 
 // Displays that can target a color facet (Visual DNA).
 export const COLOR_TARGETS = new Set(['checkbox', 'radio', 'dropdown', 'swatch', 'swiper']);
 
 const STYLE_TIP =
     'List is the classic checkbox or radio column. Buttons renders each value as a tappable button, styled from your ' +
-    'Styles so it matches the site. Same filtering either way.';
+    'Styles so it matches your site. Same filtering either way.';
 
 const EMPTY_TIP =
     'On: a value with zero matches still renders, dimmed and not clickable, so shoppers see the full set. ' +
@@ -40,13 +42,15 @@ export function Seg({ value, options, onChange, label }) {
     );
 }
 
-export function Toggle({ checked, onChange, label, disabled = false }) {
+export function Toggle({ checked, onChange, label, disabled = false, id = undefined, describedBy = undefined }) {
     return (
         <button
+            id={id}
             type="button"
             role="switch"
             aria-checked={checked}
             aria-label={label}
+            aria-describedby={describedBy}
             className="hof-switch"
             disabled={disabled}
             onClick={() => onChange(!checked)}
@@ -63,8 +67,9 @@ export function Row({ label, tip, children }) {
     );
 }
 
-export function BehaviorFields({ facet, settings, update, issues, colorTargetFacets }) {
+export function BehaviorFields({ facet, settings, update, issues, colorTargetFacets, available }) {
     const d = facet.display;
+    const targetIssue = issues['settings.target_facet'];
     return (
         <>
             {MULTI_VALUE.has(d) && (
@@ -80,7 +85,7 @@ export function BehaviorFields({ facet, settings, update, issues, colorTargetFac
 
             {d === 'toggle' && (
                 <label className="hof-field">
-                    <span className="hof-field-label">True value (in the index)</span>
+                    <span className="hof-field-label">Value that means yes</span>
                     <input
                         className="hof-input"
                         type="text"
@@ -89,46 +94,46 @@ export function BehaviorFields({ facet, settings, update, issues, colorTargetFac
                         placeholder="1"
                     />
                     <span className="hof-field-help">
-                        The exact <code>facet_value</code> the index stores for matching items. Typically{' '}
-                        <code>1</code> for boolean meta, or e.g. <code>yes</code>, <code>true</code>,{' '}
-                        <code>instock</code>.
+                        Items with this value are shown when the toggle is on. Usually <code>1</code>, sometimes{' '}
+                        <code>yes</code>, <code>true</code> or <code>instock</code>.
                     </span>
                 </label>
             )}
 
             {d === 'date_range' && (
                 <p className="hof-field-help">
-                    <strong>Note:</strong> the source meta field must store dates the indexer can read
-                    (ISO dates, or ACF&apos;s compact <code>Ymd</code>). They are indexed as Unix timestamps.
+                    The field has to hold dates, like <code>2026-03-01</code> or the <code>20260301</code> that
+                    ACF stores.
                 </p>
             )}
 
             {d === 'visual_dna' && (
-                <label className={`hof-field ${issues['settings.target_facet'] ? 'is-invalid' : ''}`}>
+                <label className={`hof-field ${targetIssue ? 'is-invalid' : ''}`}>
                     <span className="hof-field-label">Target color facet</span>
                     <select
                         className="hof-input"
                         value={settings.target_facet || ''}
                         onChange={(e) => update({ target_facet: e.target.value })}
-                        aria-invalid={issues['settings.target_facet'] ? 'true' : 'false'}
+                        aria-label="Target color facet"
+                        aria-invalid={targetIssue ? 'true' : 'false'}
+                        aria-describedby={`${targetIssue ? 'hof-ed-target-error ' : ''}hof-ed-target-help`}
                     >
-                        <option value="">— pick a color facet —</option>
+                        <option value="">Pick a color facet</option>
                         {colorTargetFacets.map((f) => (
-                            <option key={f.name} value={f.name}>{f.label || f.name} ({f.display})</option>
+                            <option key={f.name} value={f.name}>{f.label || f.name} ({displayLabel(f.display)})</option>
                         ))}
                     </select>
-                    {issues['settings.target_facet']
-                        ? <span className="hof-field-error">{issues['settings.target_facet']}</span>
+                    {targetIssue
+                        ? <span id="hof-ed-target-error" className="hof-field-error">{targetIssue}</span>
                         : colorTargetFacets.length === 0 && (
                             <span className="hof-field-help hof-field-warn">
-                                No color-bearing facets configured. Add a checkbox, dropdown, or swatch facet
-                                for a color taxonomy first.
+                                No color facet yet. Add a checkbox, dropdown or swatch facet that reads your colors
+                                first.
                             </span>
                         )}
-                    <span className="hof-field-help">
-                        Color terms get their hex from the term&apos;s <code>swatch_color</code> meta (same as
-                        the swatch facet uses), falling back to a built-in name table for common terms like{' '}
-                        <code>red</code>, <code>navy</code>, <code>olive</code>.
+                    <span id="hof-ed-target-help" className="hof-field-help">
+                        It matches the color set on each term, the same one Fluid swatches show. A term without
+                        one is matched by its name if that is a common color, such as red, navy or olive.
                     </span>
                 </label>
             )}
@@ -146,10 +151,12 @@ export function BehaviorFields({ facet, settings, update, issues, colorTargetFac
                                 const v = e.target.value === '' ? null : Math.max(1, parseInt(e.target.value, 10) || 1);
                                 update({ per_page: v });
                             }}
-                            placeholder='Default: WP "Posts per page" setting'
+                            placeholder="As in Settings → Reading"
                         />
                         <span className="hof-field-help">
-                            Leave blank to use WordPress&apos;s <code>posts_per_page</code> option (Settings → Reading).
+                            This doesn&apos;t change how many items a list shows. It is only used for lists made in a
+                            page builder or with custom code: enter the number set there. Your shop and lists made with
+                            blocks or shortcodes have their own.
                         </span>
                     </label>
                     <label className="hof-field">
@@ -183,19 +190,20 @@ export function BehaviorFields({ facet, settings, update, issues, colorTargetFac
                 </>
             )}
 
-            {d === 'swiper' && (
+            {/* Without Pro there is no Playground. */}
+            {d === 'swiper' && isAvailable(d, available) && (
                 <p className="hof-field-help">
-                    Variant, card size, deck depth and animation are tuned in the Playground against live
-                    products, then synced back here.
+                    Save this facet, then set its variant, card size, deck depth and animation in the Playground.
                 </p>
             )}
         </>
     );
 }
 
-export function DisplayFields({ facet, settings, update, onOpenTokens }) {
+export function DisplayFields({ facet, settings, update, source, typeLabel, onOpenTokens }) {
     const d = facet.display;
     const buttons = settings.style === 'buttons';
+    const sourceName = source?.title || facet.source;
     return (
         <>
             {(d === 'checkbox' || d === 'radio') && (
@@ -296,13 +304,17 @@ export function DisplayFields({ facet, settings, update, onOpenTokens }) {
 
             {d === 'swatch' && facet.kind !== 'taxonomy' && (
                 <p className="hof-field-help hof-field-warn">
-                    Swatches require a taxonomy source. Falls back to a checkbox list at runtime.
+                    Swatches need an attribute or taxonomy. With this source shoppers see a checkbox list.
                 </p>
             )}
-            {d === 'swatch' && facet.kind === 'taxonomy' && (
+            {d === 'swatch' && facet.kind === 'taxonomy' && facet.source && (
                 <p className="hof-field-help">
-                    Set the swatch image and color per term on the Edit term screen for{' '}
-                    <code>{facet.source || 'your-taxonomy'}</code>.
+                    {source && !source.visual && 'No term has a color or image yet, so shoppers see first letters. '}
+                    Set the color or image on each term
+                    {facet.source.startsWith('pa_')
+                        ? `, under Products → Attributes → ${sourceName}. `
+                        : `: open ${sourceName} in the ${typeLabel || 'WordPress'} menu and edit one. `}
+                    The fields appear once this facet is saved.
                 </p>
             )}
         </>

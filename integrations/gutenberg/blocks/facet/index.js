@@ -1,5 +1,5 @@
 /**
- * hof/facet — editor binding.
+ * hof/facet: editor binding.
  *
  * Vanilla wp.element calls (no JSX, no bundler) so this file ships as-is
  * via block.json's editorScript hint. Editor experience: a slug field in
@@ -33,7 +33,7 @@
                     { title: __( 'Facet', 'hooked-on-facets' ), initialOpen: true },
                     el( TextControl, {
                         label: __( 'Facet slug', 'hooked-on-facets' ),
-                        help: __( 'The "Slug" of a facet you created in the HOF admin.', 'hooked-on-facets' ),
+                        help: __( 'The slug of a saved facet, from the Facets screen.', 'hooked-on-facets' ),
                         value: attributes.facetName || '',
                         onChange: function ( value ) {
                             setAttributes( { facetName: ( value || '' ).toLowerCase().replace( /[^a-z0-9_-]/g, '' ) } );
@@ -42,13 +42,12 @@
                 )
             );
 
+            // Only the facet: blockProps already draws the alignment, spacing
+            // and class. With isPreview the server says why a preview is empty.
             var body = attributes.facetName
                 ? el( ServerSideRender, {
                     block: 'hof/facet',
-                    attributes: attributes,
-                    EmptyResponsePlaceholder: function () {
-                        return el( 'p', null, __( 'No matching facet — check the slug.', 'hooked-on-facets' ) );
-                    },
+                    attributes: { facetName: attributes.facetName, isPreview: true },
                 } )
                 : el( 'p', { style: { padding: '12px', border: '1px dashed #c3c4c7', color: '#646970' } },
                     __( 'Set a facet slug in the sidebar to preview.', 'hooked-on-facets' )
@@ -57,7 +56,7 @@
             return el( 'div', blockProps, inspector, body );
         },
         save: function () {
-            return null; // Dynamic block — rendered server-side.
+            return null; // Dynamic block, rendered server-side.
         },
     } );
 } )( window.wp );

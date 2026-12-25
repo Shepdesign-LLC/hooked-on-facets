@@ -95,6 +95,53 @@ final class Activator {
     }
 
     /**
+     * The index goes with its site. WordPress drops only its own tables, plus
+     * the ones it is told about.
+     *
+     * @param string[] $tables
+     * @return string[]
+     */
+    public static function drop_with_site( array $tables, int $site_id ): array {
+        global $wpdb;
+        $tables[] = $wpdb->get_blog_prefix( $site_id ) . self::TABLE;
+        return $tables;
+    }
+
+    /**
+     * Tell the owner when the database can't combine filters. WordPress runs on
+     * databases older than INTERSECT, and there one filter works while two
+     * together quietly find nothing.
+     */
+    public static function database_notice(): void {
+        $screen = get_current_screen();
+        if (
+            ! in_array( $screen->id ?? '', [ 'plugins', 'toplevel_page_hooked-on-facets' ], true )
+            || ! current_user_can( 'activate_plugins' )
+            || self::database_can_combine_filters()
+        ) {
+            return;
+        }
+        global $wpdb;
+        printf(
+            '<div class="notice notice-error"><p>%s</p></div>',
+            esc_html( sprintf(
+                /* translators: %s: database version */
+                __( 'Hooked on Facets needs MySQL 8.0.31 or MariaDB 10.3, or newer, to combine filters, and your site runs %s. One filter works, but two together show no products. Ask your host to update the database.', 'hooked-on-facets' ),
+                $wpdb->db_server_info()
+            ) )
+        );
+    }
+
+    /** Asks the database itself: version strings of forks and hosted services mislead. */
+    private static function database_can_combine_filters(): bool {
+        global $wpdb;
+        $quiet = $wpdb->suppress_errors();
+        $works = $wpdb->get_var( 'SELECT 1 INTERSECT SELECT 1' ) !== null;
+        $wpdb->suppress_errors( $quiet );
+        return $works;
+    }
+
+    /**
      * Create (or migrate) the flat index table via dbDelta.
      */
     public static function install_index_table(): void {

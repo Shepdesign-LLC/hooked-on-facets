@@ -31,12 +31,14 @@ final class RestFacetSaveTest extends TestCase {
         Functions\when( 'sanitize_key' )->alias( static fn( $k ) => strtolower( preg_replace( '/[^a-zA-Z0-9_\-]/', '', (string) $k ) ) );
         Functions\when( 'sanitize_text_field' )->alias( static fn( $v ) => trim( (string) $v ) );
         Functions\when( 'wp_json_encode' )->alias( static fn( $data ) => json_encode( $data ) );
+        Functions\when( '__' )->returnArg();
         Functions\when( 'apply_filters' )->alias( static fn( $hook, $value ) => $value );
         Functions\when( 'get_option' )->alias( fn( $name, $default = false ) => $this->saved[ $name ] ?? $default );
         Functions\when( 'update_option' )->alias( function ( $name, $value ) {
             $this->saved[ $name ] = $value;
             return true;
         } );
+        Functions\when( 'wp_cache_delete' )->justReturn( true );
     }
 
     protected function tearDown(): void {
@@ -68,43 +70,110 @@ final class RestFacetSaveTest extends TestCase {
         self::assertArrayNotHasKey( 'post_type', $out[0], 'The key is omitted, not stored empty.' );
     }
 
-    private function facet( array $over = [] ): array {
-        return $over + [ 'name' => 'brand', 'kind' => 'taxonomy', 'source' => 'pa_brand', 'display' => 'checkbox' ];
+    /**
+     * ACF, Meta Box and Pods relationship fields store IDs. `resolve` says
+     * what kind, and losing it shows shoppers "22" instead of a page title.
+     */
+    public function test_how_stored_ids_become_names_survives_every_display(): void {
+        foreach ( [ 'checkbox', 'radio', 'dropdown', 'swatch', 'toggle', 'date_range', 'search' ] as $display ) {
+            foreach ( [ 'post', 'user', 'term' ] as $resolve ) {
+                $out = $this->save( [
+                    [ 'name' => 'guide', 'kind' => 'meta', 'source' => 'related', 'display' => $display, 'settings' => [ 'resolve' => $resolve ] ],
+                ] );
+                self::assertSame( $resolve, $out[0]['settings']['resolve'] ?? null, "$display, $resolve" );
+            }
+        }
     }
 
-    // ── reindex on save ──────────────────────────────────────────────────
+    public function test_an_unknown_or_misplaced_resolve_is_dropped(): void {
+        $out = $this->save( [
+            [ 'name' => 'a', 'kind' => 'meta', 'source' => 'x', 'display' => 'checkbox', 'settings' => [ 'resolve' => 'option' ] ],
+            [ 'name' => 'b', 'kind' => 'taxonomy', 'source' => 'x', 'display' => 'checkbox', 'settings' => [ 'resolve' => 'term' ] ],
+            [ 'name' => 'c', 'kind' => 'meta', 'source' => 'x', 'display' => 'checkbox', 'settings' => 'resolve' ],
+        ] );
 
-    public function test_first_save_of_a_facet_needs_a_reindex(): void {
-        self::assertTrue( Indexer::facets_need_reindex( [], [ $this->facet() ] ) );
+        foreach ( $out as $facet ) {
+            self::assertArrayNotHasKey( 'resolve', $facet['settings'], $facet['name'] );
+        }
     }
 
-    public function test_changing_the_source_needs_a_reindex(): void {
-        self::assertTrue( Indexer::facets_need_reindex( [ $this->facet() ], [ $this->facet( [ 'source' => 'pa_maker' ] ) ] ) );
+    // ── two people editing at once ───────────────────────────────────────
+
+    private function put( array $params ): \WP_REST_Response {
+        return ( new RestController( new Resolver(), new Indexer() ) )->save_facets( new \WP_REST_Request( $params ) );
     }
 
-    public function test_removing_a_facet_needs_a_reindex(): void {
-        self::assertTrue( Indexer::facets_need_reindex( [ $this->facet(), $this->facet( [ 'name' => 'color' ] ) ], [ $this->facet() ] ) );
+    public function test_a_save_from_an_outdated_page_is_refused(): void {
+        $brand    = [ 'name' => 'brand', 'kind' => 'taxonomy', 'source' => 'pa_brand', 'display' => 'checkbox' ];
+        $material = [ 'name' => 'material', 'kind' => 'taxonomy', 'source' => 'pa_material', 'display' => 'checkbox' ];
+        $opened   = $this->put( [ 'facets' => [ $brand ] ] )->get_data()['revision'];
+
+        $theirs = $this->put( [ 'facets' => [ $brand, $material ], 'revision' => $opened ] );
+        $mine   = $this->put( [ 'facets' => [ [ 'label' => 'Maker' ] + $brand ], 'revision' => $opened ] );
+
+        self::assertSame( 200, $theirs->get_status() );
+        self::assertSame( 409, $mine->get_status() );
+        self::assertSame( [ 'brand', 'material' ], array_column( $this->saved[ Indexer::OPTION_FACETS ], 'name' ), 'Their facet survives.' );
     }
 
-    public function test_switching_to_date_range_needs_a_reindex(): void {
-        self::assertTrue( Indexer::facets_need_reindex( [ $this->facet() ], [ $this->facet( [ 'display' => 'date_range' ] ) ] ) );
+    public function test_saving_twice_from_the_same_page_works(): void {
+        $brand = [ 'name' => 'brand', 'kind' => 'taxonomy', 'source' => 'pa_brand', 'display' => 'checkbox' ];
+        $first = $this->put( [ 'facets' => [ $brand ] ] )->get_data()['revision'];
+        $next  = $this->put( [ 'facets' => [ [ 'label' => 'Maker' ] + $brand ], 'revision' => $first ] );
+
+        self::assertSame( 200, $next->get_status() );
+        self::assertSame( 200, $this->put( [ 'facets' => [ $brand ], 'revision' => $next->get_data()['revision'] ] )->get_status() );
     }
 
-    public function test_label_order_and_display_settings_do_not_reindex(): void {
-        $a = [ $this->facet( [ 'label' => 'Brand' ] ), $this->facet( [ 'name' => 'color', 'source' => 'pa_color' ] ) ];
-        $b = [ $this->facet( [ 'name' => 'color', 'source' => 'pa_color', 'display' => 'radio' ] ), $this->facet( [ 'label' => 'Maker', 'settings' => [ 'match' => 'all' ] ] ) ];
-
-        self::assertFalse( Indexer::facets_need_reindex( $a, $b ) );
+    public function test_a_script_may_leave_the_revision_out(): void {
+        self::assertSame( 200, $this->put( [ 'facets' => [] ] )->get_status() );
     }
 
-    public function test_save_reports_a_reindex_only_when_the_index_is_stale(): void {
+    public function test_a_list_that_makes_no_sense_leaves_the_saved_one_alone(): void {
+        $this->saved[ Indexer::OPTION_FACETS ] = [ [ 'name' => 'brand', 'kind' => 'taxonomy', 'source' => 'pa_brand' ] ];
+        $before     = $this->saved;
         $controller = new RestController( new Resolver(), new Indexer() );
-        $payload    = [ $this->facet() ];
 
-        $first  = $controller->save_facets( new \WP_REST_Request( [ 'facets' => $payload ] ) )->get_data();
-        $second = $controller->save_facets( new \WP_REST_Request( [ 'facets' => $payload ] ) )->get_data();
+        // WordPress turns "facets": "brand" into a list of one word.
+        $response = $controller->save_facets( new \WP_REST_Request( [ 'facets' => [ 'brand' ] ] ) );
 
-        self::assertSame( 'needed', $first['reindex'], 'A brand new facet has no index rows yet.' );
-        self::assertSame( 'none', $second['reindex'], 'Saving the same facets again leaves the index alone.' );
+        self::assertSame( 400, $response->get_status() );
+        self::assertSame( $before, $this->saved );
+    }
+
+    public function test_a_slug_the_index_has_no_room_for_is_refused(): void {
+        $facet      = static fn( int $length ): array => [ 'name' => str_repeat( 'a', $length ), 'label' => 'Outer material', 'kind' => 'meta', 'source' => 'material', 'display' => 'checkbox' ];
+        $controller = new RestController( new Resolver(), new Indexer() );
+        $kept       = $this->save( [ $facet( 64 ) ] );
+
+        $refused = $controller->save_facets( new \WP_REST_Request( [ 'facets' => [ $facet( 64 ), $facet( 65 ) ] ] ) );
+
+        self::assertSame( 400, $refused->get_status() );
+        self::assertSame( 'The slug of "Outer material" is longer than 64 characters, so nothing was saved. Shorten it, then save again.', $refused->get_data()['message'] );
+        self::assertSame( $kept, $this->saved[ Indexer::OPTION_FACETS ] );
+    }
+
+    public function test_clearing_the_list_is_allowed(): void {
+        self::assertSame( [], $this->save( [] ) );
+    }
+
+    public function test_changed_facets_retire_remembered_results(): void {
+        $this->save( [ [ 'name' => 'brand', 'kind' => 'taxonomy', 'source' => 'pa_brand', 'display' => 'checkbox' ] ] );
+        $before = $this->saved[ Resolver::VERSION_OPTION ];
+
+        $this->save( [ [ 'name' => 'brand', 'kind' => 'taxonomy', 'source' => 'pa_brand', 'display' => 'checkbox', 'settings' => [ 'match' => 'all' ] ] ] );
+
+        self::assertGreaterThan( $before, $this->saved[ Resolver::VERSION_OPTION ], 'Any or all is a different answer to the same filters.' );
+    }
+
+    public function test_visitors_are_not_told_where_values_come_from(): void {
+        $this->saved[ Indexer::OPTION_FACETS ] = [ [ 'name' => 'margin', 'label' => 'Margin', 'kind' => 'meta', 'source' => '_supplier_margin', 'display' => 'range' ] ];
+        $list = static fn(): array => ( new RestController( new Resolver(), new Indexer() ) )->list_facets( new \WP_REST_Request() )->get_data()['facets'];
+
+        Functions\when( 'current_user_can' )->justReturn( false );
+        self::assertSame( [ [ 'name' => 'margin', 'label' => 'Margin', 'display' => 'range' ] ], $list() );
+
+        Functions\when( 'current_user_can' )->justReturn( true );
+        self::assertSame( '_supplier_margin', $list()[0]['source'] );
     }
 }

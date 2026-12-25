@@ -41,12 +41,12 @@ Work through these in wp-admin, under hooked on facets, then Facets, then New fa
 
 | # | Do this | Expect |
 | --- | --- | --- |
-| 1 | Applies to: Products. Open the Source list. | Grouped entries: `Attribute: pa_brand (4 values)`, `Attribute: pa_color`, `Taxonomy: product_cat`, `WooCommerce price`, and Title search. Counts come from the data, not hard-coded. |
-| 2 | Pick `Attribute: pa_brand (4 values)`. | The explainer rewrites for an attribute and notes that Tundra has no value yet. The preview shows Alder 5, Kestrel 4, Orin 3 and **Tundra 0**. |
-| 3 | Look at the Type options with `pa_brand` chosen. | Checkbox, Radio and Dropdown are enabled. Range says `Needs a number`. Fluid swatches says `Needs a color attribute`. |
-| 4 | Pick `Attribute: pa_color`. | Fluid swatches becomes enabled. Preview shows the three swatch colors. |
-| 5 | Pick `Taxonomy: product_cat`. | Hierarchy is enabled. Preview nests Packs and Boots under Outdoor. |
-| 6 | Pick `WooCommerce price`. | Range is enabled and the preview slider spans 12 to 140. Source change resets Type to the first fitting one. |
+| 1 | Applies to: Products. Open the Source list. | Grouped entries, each with its own name first: `Brand (pa_brand), 4 values`, `Color (pa_color), 3 values`, `Category (product_cat)` with its number of terms, `WooCommerce price` and `Post title`. Counts come from the data, not hard-coded. |
+| 2 | Pick `Brand (pa_brand), 4 values`. | The explainer rewrites for an attribute and notes that Tundra has no value yet. The preview shows Alder 5, Kestrel 4, Orin 3 and **Tundra 0**. |
+| 3 | Look at the Type options with `pa_brand` chosen. | Checkbox, Radio, Dropdown and Fluid swatches are enabled. Range says `Needs a number`. Fluid swatches says `Add colors after saving`. |
+| 4 | Pick `Color (pa_color), 3 values`, then Fluid swatches. | Preview shows the three swatch colors. Under Display you read where to set them: Products → Attributes → Color. |
+| 5 | Pick `Category (product_cat)`, then Hierarchy. | Preview nests Packs and Boots under Outdoor. Tick Packs, then Outdoor: only Outdoor stays ticked, as in the shop. |
+| 6 | Pick `WooCommerce price`. | Range is chosen for you: a new source resets Type to the first fitting one. The preview has two number boxes with 12 and 140 as hints. |
 | 7 | Create a `brand` facet: source `pa_brand`, Type Checkbox, Style **Buttons**, Show values with no results **on**. Save. | A notice says a reindex is needed. |
 | 8 | `docker compose exec wp-cli wp hof reindex`, then open `/woo-pass/`. | Brand renders as pills with counts. **Tundra shows dimmed, dashed and disabled.** |
 | 9 | Click Alder. | URL gains `hof[brand][0]=alder`. The Alder pill is pressed and results narrow to 5. |

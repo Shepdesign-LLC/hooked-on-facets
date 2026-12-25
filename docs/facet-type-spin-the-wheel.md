@@ -19,7 +19,7 @@ With JavaScript off, the radiogroup still works as a plain single-select. The co
 - Multiple selections valid → use [Checkbox](Facet-Type-Checkbox)
 - A serious, dense single-select → use [Radio](Facet-Type-Radio) or [Dropdown](Facet-Type-Dropdown)
 - Long option lists — the dial gets unreadable past ~8 segments → use [Dropdown](Facet-Type-Dropdown)
-- Numeric ranges → use [Range Slider](Facet-Type-Range-Slider)
+- Numeric ranges → use [Range](Facet-Type-Range-Slider)
 
 ## configuration
 
@@ -47,9 +47,9 @@ reads no settings.)
 
 | Input | Action |
 |---|---|
-| Click **Spin** | Rotates the dial to a random segment, then selects that option |
-| Click an option in the list | Selects it directly; the dial syncs to match |
-| Click **Clear** | Deselects, clearing the facet from the URL |
+| Click **Spin** | Rotates the dial to a random segment that has products, then selects that option |
+| Click an option in the list | Selects it directly, also while the wheel turns; the dial syncs to match |
+| Click **Clear** | Deselects, clearing the facet from the URL; the dial goes back to its start |
 
 The wheel picks a random option, spins forward several full turns so the chosen
 segment lands under the top pointer, and on the rotation's `transitionend`

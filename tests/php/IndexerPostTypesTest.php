@@ -40,6 +40,9 @@ final class IndexerPostTypesTest extends TestCase {
             return true;
         } );
         Functions\when( 'apply_filters' )->alias( static fn( $hook, $value ) => $value );
+        Functions\when( 'wp_unschedule_hook' )->justReturn( 0 );
+        Functions\when( 'wp_cache_delete' )->justReturn( true );
+        Functions\when( 'maybe_unserialize' )->returnArg();
     }
 
     protected function tearDown(): void {
@@ -49,14 +52,17 @@ final class IndexerPostTypesTest extends TestCase {
     }
 
     private function wpdb( int $total ): void {
-        $wpdb         = Mockery::mock();
-        $wpdb->prefix = 'wp_';
-        $wpdb->posts  = 'wp_posts';
+        $wpdb          = Mockery::mock();
+        $wpdb->prefix  = 'wp_';
+        $wpdb->posts   = 'wp_posts';
+        $wpdb->options = 'wp_options';
         $wpdb->shouldReceive( 'prepare' )->andReturnUsing( function ( $sql, ...$args ) {
             $this->sql[] = $sql;
             return $sql;
         } );
         $wpdb->shouldReceive( 'get_var' )->andReturn( (string) $total );
+        $wpdb->shouldReceive( 'get_col' )->andReturn( [] );
+        $wpdb->shouldReceive( 'get_results' )->andReturn( [] );
         $wpdb->shouldReceive( 'query' )->andReturnUsing( function ( $sql ) {
             $this->sql[] = $sql;
             return 1;
@@ -102,7 +108,6 @@ final class IndexerPostTypesTest extends TestCase {
     public function test_queueing_a_type_never_truncates_the_index(): void {
         $this->wpdb( 84 );
         Functions\when( 'wp_generate_uuid4' )->justReturn( 'job-1' );
-        Functions\when( 'wp_clear_scheduled_hook' )->justReturn( true );
         Functions\when( 'wp_schedule_single_event' )->justReturn( true );
 
         $job = ( new Indexer() )->queue_reindex_types( [ 'guide' ] );
@@ -118,7 +123,6 @@ final class IndexerPostTypesTest extends TestCase {
     public function test_the_job_records_its_types_so_the_chunks_stay_scoped(): void {
         $this->wpdb( 84 );
         Functions\when( 'wp_generate_uuid4' )->justReturn( 'job-1' );
-        Functions\when( 'wp_clear_scheduled_hook' )->justReturn( true );
         Functions\when( 'wp_schedule_single_event' )->justReturn( true );
 
         ( new Indexer() )->queue_reindex_types( [ 'guide' ] );
@@ -133,7 +137,6 @@ final class IndexerPostTypesTest extends TestCase {
     public function test_a_type_with_no_content_finishes_immediately(): void {
         $this->wpdb( 0 );
         Functions\when( 'wp_generate_uuid4' )->justReturn( 'job-1' );
-        Functions\when( 'wp_clear_scheduled_hook' )->justReturn( true );
 
         ( new Indexer() )->queue_reindex_types( [ 'dealer' ] );
         $state = $this->options[ Indexer::BACKGROUND_STATE_OPTION ];
@@ -144,7 +147,7 @@ final class IndexerPostTypesTest extends TestCase {
 
     public function test_it_will_not_start_over_a_running_job(): void {
         $this->wpdb( 84 );
-        $this->options[ Indexer::BACKGROUND_STATE_OPTION ] = [ 'running' => true, 'job_id' => 'other' ];
+        $this->options[ Indexer::BACKGROUND_STATE_OPTION ] = [ 'running' => true, 'job_id' => 'other', 'updated_at' => time() ];
 
         self::assertNull( ( new Indexer() )->queue_reindex_types( [ 'guide' ] ) );
         self::assertSame( 'other', $this->options[ Indexer::BACKGROUND_STATE_OPTION ]['job_id'], 'The running job is left alone.' );

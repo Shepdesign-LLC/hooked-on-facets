@@ -23,6 +23,8 @@ final class IndexerStats {
     public const STATUS_INDEXED  = 'indexed';
     public const STATUS_INDEXING = 'indexing';
     public const STATUS_PENDING  = 'pending';
+    public const STATUS_STALE    = 'stale';
+    public const STATUS_EMPTY    = 'empty';
 
     public function __construct( private readonly Indexer $indexer ) {}
 
@@ -31,8 +33,9 @@ final class IndexerStats {
      * @return array{
      *   post_types: array<int, array{slug: string, label: string, items: int, custom: bool}>,
      *   registered_post_types: int,
-     *   totals: array{rows: int, objects: int},
+     *   totals: array{rows: int, objects: int, products: int},
      *   facets: array<string, array{values: int, rows: int, objects: int, post_type: string, status: string}>,
+     *   stale: bool,
      *   background: array<string, mixed>
      * }
      */
@@ -77,7 +80,8 @@ final class IndexerStats {
             ARRAY_A
         ) );
 
-        $out = [];
+        $built = $this->indexer->build_states();
+        $out   = [];
         foreach ( $facets as $facet ) {
             if ( ! is_array( $facet ) || empty( $facet['name'] ) ) {
                 continue;
@@ -90,7 +94,7 @@ final class IndexerStats {
                 'rows'      => $stats['rows'],
                 'objects'   => $stats['objects'],
                 'post_type' => self::resolve_post_type( $facet, $dominant[ $name ] ?? '', 'get_taxonomy' ),
-                'status'    => self::status_for( $stats['rows'], $running, ( $facet['kind'] ?? '' ) !== 'view' ),
+                'status'    => self::status_for( $stats['rows'], $running, ( $facet['kind'] ?? '' ) === 'view' ? null : ( $built[ $name ] ?? Indexer::BUILD_UNKNOWN ) ),
             ];
         }
 
@@ -102,14 +106,14 @@ final class IndexerStats {
         return [
             'post_types'            => $this->post_types(),
             // How many post types exist to index, for "3 of 5".
-            'registered_post_types' => function_exists( 'get_post_types' )
-                ? count( (array) get_post_types( [ 'public' => true ], 'names' ) )
-                : 0,
+            'registered_post_types' => count( PostTypeSettings::registered() ),
             'totals'                => [
-                'rows'    => (int) ( $totals['rows_n'] ?? 0 ),
-                'objects' => (int) ( $totals['objects_n'] ?? 0 ),
+                'rows'     => (int) ( $totals['rows_n'] ?? 0 ),
+                'objects'  => (int) ( $totals['objects_n'] ?? 0 ),
+                'products' => Indexer::count_objects( 'product' ),
             ],
             'facets'                => $out,
+            'stale'                 => $this->indexer->is_stale(),
             'background'            => $background,
         ];
     }
@@ -164,15 +168,25 @@ final class IndexerStats {
 
     /**
      * A full reindex rewrites every facet's rows, so while a background job
-     * runs every facet is indexing. Otherwise a facet with rows is indexed,
-     * and one without any is waiting for its first index. View facets (ask,
-     * pagination, saved bin) never own index rows, so they read as indexed.
+     * runs every facet is indexing. Otherwise it depends on whether there are
+     * rows, and whether the index was built for the facet as it is now: rows
+     * from an old source are stale, and no rows after a rebuild means nothing
+     * has a value, not that it still has to be indexed.
+     *
+     * @param string|null $built Indexer::BUILD_*, or null for a view facet
+     *                           (ask, pagination), which never owns rows.
      */
-    public static function status_for( int $rows, bool $job_running, bool $needs_index = true ): string {
+    public static function status_for( int $rows, bool $job_running, ?string $built ): string {
         if ( $job_running ) {
             return self::STATUS_INDEXING;
         }
-        return ( $rows > 0 || ! $needs_index ) ? self::STATUS_INDEXED : self::STATUS_PENDING;
+        if ( $built === null ) {
+            return self::STATUS_INDEXED;
+        }
+        if ( $rows > 0 ) {
+            return $built === Indexer::BUILD_STALE ? self::STATUS_STALE : self::STATUS_INDEXED;
+        }
+        return $built === Indexer::BUILD_CURRENT ? self::STATUS_EMPTY : self::STATUS_PENDING;
     }
 
     /**

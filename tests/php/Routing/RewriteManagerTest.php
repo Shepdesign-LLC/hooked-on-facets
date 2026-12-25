@@ -13,6 +13,7 @@ use HookedOnFacets\Routing\FilterState;
 use HookedOnFacets\Routing\PrettyUrls;
 use HookedOnFacets\Routing\RewriteManager;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -30,7 +31,7 @@ final class RewriteManagerTest extends TestCase {
     }
 
     protected function tearDown(): void {
-        unset( $GLOBALS['wpdb'] );
+        unset( $GLOBALS['wpdb'], $GLOBALS['wp_rewrite'] );
         FilterState::reset();
         Monkey\tearDown();
         // MockeryPHPUnitIntegration closes Mockery and asserts expectations.
@@ -73,6 +74,77 @@ final class RewriteManagerTest extends TestCase {
             'f'
         );
         self::assertArrayHasKey( '^shop/f/(.+?)/?$', $rules );
+    }
+
+    /** Page 2 of a filtered list has the address WordPress makes for it, with the word this site has for "page". */
+    public function test_another_word_for_a_page_in_addresses(): void {
+        foreach ( [ 'seite' => 'seite', 'страница' => 'страница', '%d1%81%d1%82%d1%80.' => 'стр\.' ] as $base => $word ) {
+            $GLOBALS['wp_rewrite'] = (object) [ 'pagination_base' => $base ];
+            $rules = RewriteManager::build_rules(
+                [ [ 'prefix' => 'shop', 'query' => 'post_type=product', 'captures' => 0 ] ],
+                'filter'
+            );
+            self::assertSame( [ "^shop/filter/(.+?)/{$word}/([0-9]{1,})/?$", '^shop/filter/(.+?)/?$' ], array_keys( $rules ) );
+        }
+    }
+
+    /**
+     * WordPress stores a name in another script percent-encoded and keeps an
+     * address the owner typed as it was typed. Its rules are for the letters:
+     * it compares them with the decoded address too.
+     *
+     * @param array<string, string> $names Where such a name stands in this shop.
+     */
+    #[DataProvider( 'shops_in_other_scripts' )]
+    public function test_a_shop_with_names_in_another_script_has_rules_that_match( array $names, string $address, string $query ): void {
+        $names += [ 'shop' => 'shop', 'category' => 'product-category', 'attribute' => 'brand', 'base' => 'filter' ];
+        Functions\when( 'get_option' )->alias( static fn( $name, $default = false ) => [
+            'permalink_structure' => '/%postname%/',
+            PrettyUrls::OPTION    => [ 'enabled' => true, 'base' => $names['base'] ],
+        ][ $name ] ?? $default );
+        Functions\when( 'wc_get_page_id' )->justReturn( 5 );
+        Functions\when( 'get_page_uri' )->justReturn( $names['shop'] );
+        Functions\when( 'wc_get_attribute_taxonomies' )->justReturn( [ (object) [ 'attribute_name' => 'brand' ] ] );
+        Functions\when( 'wc_attribute_taxonomy_name' )->alias( static fn( $name ) => "pa_{$name}" );
+        Functions\when( 'get_taxonomy' )->alias( static fn( $name ) => [
+            'product_cat' => (object) [ 'rewrite' => [ 'slug' => $names['category'] ] ],
+            'pa_brand'    => (object) [ 'rewrite' => [ 'slug' => $names['attribute'] ] ],
+        ][ $name ] ?? false );
+        $rules = [];
+        Functions\when( 'add_rewrite_rule' )->alias( static function ( $regex, $target ) use ( &$rules ) {
+            $rules[ $regex ] = $target;
+        } );
+
+        ( new RewriteManager() )->register_rules();
+
+        foreach ( [ 'the way browsers write it' => rawurlencode( $address ), 'in lowercase, as WordPress does' => strtolower( rawurlencode( $address ) ) ] as $how => $request ) {
+            self::assertSame( $query, self::matched( $rules, str_replace( [ '%2F', '%2f' ], '/', $request ) ), $how );
+        }
+    }
+
+    /** @return array<string, array{0: array<string, string>, 1: string, 2: string}> */
+    public static function shops_in_other_scripts(): array {
+        $shop = '%d0%bc%d0%b0%d0%b3%d0%b0%d0%b7%d0%b8%d0%bd';
+        return [
+            'the shop page'                    => [ [ 'shop' => $shop ], 'магазин/filter/color/rust/', 'post_type=product&hof_path=color/rust' ],
+            'its second page'                  => [ [ 'shop' => $shop ], 'магазин/filter/color/rust/page/2/', 'post_type=product&hof_path=color/rust&paged=2' ],
+            'a shop page below another one'    => [ [ 'shop' => "ru/{$shop}" ], 'ru/магазин/filter/color/rust/', 'post_type=product&hof_path=color/rust' ],
+            'the categories, typed as letters' => [ [ 'category' => 'категория' ], 'категория/boots/filter/color/rust/', 'product_cat=boots&hof_path=color/rust' ],
+            'the categories, pasted encoded'   => [ [ 'category' => '%D0%BA%D0%B0%D1%82' ], 'кат/boots/filter/color/rust/', 'product_cat=boots&hof_path=color/rust' ],
+            'an attribute'                     => [ [ 'attribute' => 'бренд' ], 'бренд/oak/filter/color/rust/', 'pa_brand=oak&hof_path=color/rust' ],
+            'an attribute base, pasted encoded' => [ [ 'attribute' => '%D0%B0%D1%82/brand' ], 'ат/brand/oak/filter/color/rust/', 'pa_brand=oak&hof_path=color/rust' ],
+            'the word for the filters'         => [ [ 'base' => '%d0%b2%d1%8b%d0%b1%d0%be%d1%80' ], 'shop/выбор/color/rust/', 'post_type=product&hof_path=color/rust' ],
+        ];
+    }
+
+    /** What WP::parse_request() makes of an address. */
+    private static function matched( array $rules, string $request ): string {
+        foreach ( $rules as $regex => $target ) {
+            if ( preg_match( "#^$regex#", $request, $found ) || preg_match( "#^$regex#", urldecode( $request ), $found ) ) {
+                return (string) preg_replace_callback( '/\$matches\[(\d)\]/', static fn( array $m ): string => $found[ (int) $m[1] ], substr( $target, strlen( 'index.php?' ) ) );
+            }
+        }
+        return 'page not found';
     }
 
     public function test_multiple_bases_paginated_rules_stay_grouped_first(): void {
@@ -208,5 +280,39 @@ final class RewriteManagerTest extends TestCase {
         $manager->guard_invalid_path( $query );
         self::assertTrue( $query->is_404, 'unresolvable path must 404' );
         self::assertSame( [ 0 ], $query->get( 'post__in' ), 'query must be emptied, not just flagged' );
+    }
+
+    public function test_new_settings_work_as_soon_as_they_are_saved(): void {
+        $options = [ 'permalink_structure' => '/%postname%/', PrettyUrls::OPTION => [ 'enabled' => true, 'base' => 'filter' ] ];
+        Functions\when( 'get_option' )->alias( static function ( $name, $default = false ) use ( &$options ) {
+            return $options[ $name ] ?? $default;
+        } );
+        Functions\when( 'wc_get_page_id' )->justReturn( 5 );
+        Functions\when( 'get_page_uri' )->justReturn( 'shop' );
+        Functions\when( 'get_taxonomy' )->justReturn( false );
+        Functions\when( 'get_object_taxonomies' )->justReturn( [] );
+        Functions\when( 'wc_get_attribute_taxonomies' )->justReturn( [] );
+        $GLOBALS['wp_rewrite'] = (object) [ 'extra_rules_top' => [ '^wc-api/?$' => 'index.php?wc-api=1' ] ];
+        Functions\when( 'add_rewrite_rule' )->alias( static function ( $regex, $target ) {
+            $GLOBALS['wp_rewrite']->extra_rules_top[ $regex ] = $target;
+        } );
+        $flushed = [];
+        Functions\when( 'flush_rewrite_rules' )->alias( static function () use ( &$flushed ) {
+            $flushed[] = array_keys( $GLOBALS['wp_rewrite']->extra_rules_top );
+        } );
+        $manager = new RewriteManager();
+
+        $manager->apply_change( [ 'enabled' => false, 'base' => 'filter' ] );
+        $options[ PrettyUrls::OPTION ]['base'] = 'by';
+        $manager->apply_change( [ 'enabled' => true, 'base' => 'filter' ] );
+        $options[ PrettyUrls::OPTION ]['enabled'] = false;
+        $manager->apply_change( [ 'enabled' => true, 'base' => 'by' ] );
+        unset( $GLOBALS['wp_rewrite'] );
+
+        self::assertSame( [
+            [ '^wc-api/?$', '^shop/filter/(.+?)/page/([0-9]{1,})/?$', '^shop/filter/(.+?)/?$' ],
+            [ '^wc-api/?$', '^shop/by/(.+?)/page/([0-9]{1,})/?$', '^shop/by/(.+?)/?$' ],
+            [ '^wc-api/?$' ],
+        ], $flushed, 'Turned on, renamed, turned off. Nobody else\'s rules are touched.' );
     }
 }

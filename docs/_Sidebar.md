@@ -14,7 +14,7 @@
 **🧠 concepts**
 - [[Core Concepts|Core-Concepts]]
 - [[Architecture]]
-- [[Pretty URLs|Pretty-URLs]]
+- [[Pretty URLs|Pretty-Urls]]
 - [[Brand Voice|Brand-Voice]]
 
 **🎛️ facet types**
@@ -22,7 +22,7 @@
 - [[Checkbox|Facet-Type-Checkbox]]
 - [[Radio|Facet-Type-Radio]]
 - [[Dropdown|Facet-Type-Dropdown]]
-- [[Range Slider|Facet-Type-Range-Slider]]
+- [[Range|Facet-Type-Range-Slider]]
 - [[Date Range|Facet-Type-Date-Range]]
 - [[Search|Facet-Type-Search]]
 - [[Hierarchy|Facet-Type-Hierarchy]]

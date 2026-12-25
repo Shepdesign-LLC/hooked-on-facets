@@ -115,8 +115,8 @@ final class AcfTest extends TestCase {
 
     public function test_maps_taxonomy_field_with_save_terms_to_taxonomy_facet(): void {
         $this->mockWpdb();
-        // Taxonomy-kind data check goes through taxonomy_in_use(), not meta.
-        Functions\when( 'taxonomy_exists' )->justReturn( true );
+        // A taxonomy-kind suggestion looks for terms in use, not for meta.
+        Functions\when( 'get_taxonomy' )->justReturn( (object) [ 'object_type' => [ 'guide' ] ] );
         Functions\when( 'wp_count_terms' )->justReturn( 7 );
 
         $this->feedFields( [
@@ -227,6 +227,25 @@ final class AcfTest extends TestCase {
             'A field already covered by a configured facet must not be re-suggested.' );
     }
 
+    public function test_skips_a_field_that_a_facet_with_another_name_reads(): void {
+        $this->mockWpdb();
+        $this->feedFields( [
+            [ 'name' => 'material', 'label' => 'Material', 'type' => 'select' ],
+        ] );
+
+        $existing = [ [ 'name' => 'fabric', 'kind' => 'meta', 'source' => 'material' ] ];
+        self::assertSame( [], ( new Acf() )->suggest( $existing ) );
+    }
+
+    public function test_a_suggestion_names_the_post_type_it_filters(): void {
+        $this->mockWpdb();
+        $this->feedFields( [
+            [ 'name' => 'material', 'label' => 'Material', 'type' => 'select' ],
+        ] );
+
+        self::assertSame( [ 'guide' ], array_column( ( new Acf() )->suggest(), 'post_type' ) );
+    }
+
     public function test_skips_fields_whose_meta_is_not_in_use(): void {
         $this->mockWpdb( false ); // no post carries the meta
         $this->feedFields( [
@@ -262,13 +281,20 @@ final class AcfTest extends TestCase {
         Functions\when( 'acf_get_fields' )->justReturn( $fields );
     }
 
+    /**
+     * A site with guides. The field lookup answers with the post type that has
+     * values for the field.
+     */
     private function mockWpdb( bool $metaInUse = true ): void {
+        Functions\when( 'get_post_types' )->justReturn( [ 'guide' => 'guide' ] );
+        Functions\when( 'get_option' )->justReturn( [ 'guide' ] );
         $wpdb = Mockery::mock();
+        $wpdb->posts    = 'wp_posts';
         $wpdb->postmeta = 'wp_postmeta';
         $wpdb->shouldReceive( 'prepare' )->andReturnUsing(
             static fn( $query, ...$args ) => $query
         );
-        $wpdb->shouldReceive( 'get_var' )->andReturn( $metaInUse ? '1' : null );
+        $wpdb->shouldReceive( 'get_var' )->andReturn( $metaInUse ? 'guide' : null );
         $GLOBALS['wpdb'] = $wpdb;
     }
 }

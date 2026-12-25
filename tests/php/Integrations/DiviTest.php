@@ -79,8 +79,14 @@ final class DiviTest extends TestCase {
         self::assertInstanceOf( \HookedOnFacets\Integrations\Divi\FacetModule::class, $module );
         self::assertSame( 'et_pb_hof_facet', $module->slug,
             'Divi requires the et_pb_ slug prefix or the module never registers.' );
-        self::assertSame( 'on', $module->vb_support );
         self::assertSame( 'Hooked Facet', $module->name );
+    }
+
+    public function test_the_visual_builder_draws_the_module_with_php(): void {
+        $this->makeBridge()->register_module();
+
+        self::assertSame( 'partial', \ET_Builder_Module::$instances[0]->vb_support,
+            "'on' promises a JavaScript component, and the plugin ships none." );
     }
 
     public function test_facet_module_exposes_a_facet_slug_text_field(): void {
@@ -162,6 +168,7 @@ final class DiviTest extends TestCase {
         $recorder->shouldReceive( 'record_loop_hook' )
             ->once()
             ->with( Mockery::pattern( '/^divi:product$/' ) );
+        $recorder->shouldReceive( 'record_filter_usage' )->once()->with( [ 'color' => [ 'red' ] ], 1 );
 
         $bridge = new Divi( $resolver, $recorder );
 

@@ -9,6 +9,7 @@ namespace HookedOnFacets\Tests\Routing;
 
 use HookedOnFacets\Routing\SlugMapperInterface;
 use HookedOnFacets\Routing\UrlCodec;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -24,7 +25,16 @@ final class UrlCodecTest extends TestCase {
             private const SETS = [
                 'brand' => [ 'adidas' => 'adidas', 'nike' => 'nike' ],
                 'color' => [ 'blue' => 'blue', 'red' => 'red' ],
-                'material' => [ 'Solid Oak' => 'solid-oak', 'Walnut' => 'walnut' ],
+                'material' => [
+                    'Solid Oak' => 'solid-oak',
+                    'Walnut' => 'walnut',
+                    'Автомобильные запчасти и аксессуары' => '%d0%b0%d0%b2%d1%82%d0%be%d0%bc%d0%be%d0%b1%d0%b8%d0%bb%d1%8c%d0%bd%d1%8b%d0%b5-%d0%b7%d0%b0%d0%bf%d1%87%d0%b0%d1%81%d1%82%d0%b8-%d0%b8-%d0%b0%d0%ba%d1%81%d0%b5%d1%81%d1%81%d1%83%d0%b0%d1%80%d1%8b',
+                ],
+                'maker' => [
+                    '%e6%97%a5%e6%9c%ac' => '%e6%97%a5%e6%9c%ac',
+                    '東京' => '東京',
+                    '%d0%b0%d0%b2%d1%82%d0%be%d0%bc%d0%be%d0%b1%d0%b8%d0%bb%d1%8c%d0%bd%d1%8b%d0%b5-%d0%b7%d0%b0%d0%bf%d1%87%d0%b0%d1%81%d1%82%d0%b8-%d0%b8-%d0%b0%d0%ba%d1%81%d0%b5%d1%81%d1%81%d1%83%d0%b0%d1%80%d' => '%d0%b0%d0%b2%d1%82%d0%be%d0%bc%d0%be%d0%b1%d0%b8%d0%bb%d1%8c%d0%bd%d1%8b%d0%b5-%d0%b7%d0%b0%d0%bf%d1%87%d0%b0%d1%81%d1%82%d0%b8-%d0%b8-%d0%b0%d0%ba%d1%81%d0%b5%d1%81%d1%81%d1%83%d0%b0%d1%80%d',
+                ],
                 '56' => [ '99' => '99' ], // Numeric facet name — PHP coerces the keys to ints.
             ];
             public function slug( string $f, string $v ): ?string {
@@ -52,6 +62,7 @@ final class UrlCodecTest extends TestCase {
             [ 'name' => 'price', 'kind' => 'meta', 'display' => 'range' ],
             [ 'name' => 'sku', 'kind' => 'meta', 'display' => 'checkbox' ], // unmappable → tail
             [ 'name' => '56', 'kind' => 'taxonomy', 'display' => 'checkbox' ], // numeric name
+            [ 'name' => 'maker', 'kind' => 'taxonomy', 'display' => 'checkbox' ],
         ];
         return new UrlCodec( $defs, $this->mapper(), $base );
     }
@@ -193,6 +204,51 @@ final class UrlCodecTest extends TestCase {
         self::assertSame( [], $out['tail'] );
         // PHP coerces the numeric-string key to int 56 — callers must cast.
         self::assertSame( [ 56 => [ '99' ] ], $codec->decode( '56/99' ) );
+    }
+
+    /** WordPress stores the slug of 日本 percent-encoded. An address says 日本, as its own do. */
+    public function test_a_name_in_another_script_is_encoded_once(): void {
+        self::assertSame( '/filter/maker/%E6%97%A5%E6%9C%AC/', $this->codec()->encode( [ 'maker' => [ '%e6%97%a5%e6%9c%ac' ] ] )['path'] );
+    }
+
+    /** WordPress hands over the path as it came, or decoded once when only that fits the rule. */
+    #[DataProvider( 'paths_to_a_name_in_another_script' )]
+    public function test_every_form_of_the_address_is_understood( string $path ): void {
+        self::assertSame( [ 'maker' => [ '%e6%97%a5%e6%9c%ac' ] ], $this->codec()->decode( $path ) );
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function paths_to_a_name_in_another_script(): array {
+        return [
+            'encoded once'                       => [ 'maker/%E6%97%A5%E6%9C%AC' ],
+            'encoded once, in lowercase'         => [ 'maker/%e6%97%a5%e6%9c%ac' ],
+            'decoded'                            => [ 'maker/日本' ],
+            'encoded twice, as in version 2.0.0' => [ 'maker/%25e6%2597%25a5%25e6%259c%25ac' ],
+        ];
+    }
+
+    public function test_a_slug_that_is_stored_as_letters_goes_on_working(): void {
+        $path = $this->codec()->encode( [ 'maker' => [ '東京' ] ] )['path'];
+        self::assertSame( '/filter/maker/%E6%9D%B1%E4%BA%AC/', $path );
+        self::assertSame( [ 'maker' => [ '東京' ] ], $this->codec()->decode( substr( $path, strlen( '/filter' ) ) ) );
+    }
+
+    /** WordPress stores up to 200 characters of a slug, and the index has room for 191. */
+    public function test_a_long_name_is_understood_where_the_index_cuts_its_slug(): void {
+        $long = rawurlencode( 'автомобильные-запчасти-и-аксессуары' );
+        $cut  = substr( strtolower( $long ), 0, 191 );
+        self::assertSame( [ 'maker' => [ $cut ] ], $this->codec()->decode( "maker/{$long}" ) );
+        self::assertSame( [ 'maker' => [ $cut ] ], $this->codec()->decode( 'maker/' . rawurlencode( $cut ) ), 'The way its own links have it.' );
+
+        $field = [ 'material' => [ 'Автомобильные запчасти и аксессуары' ] ];
+        self::assertSame( "/filter/material/{$long}/", $this->codec()->encode( $field )['path'], 'A field has the text, so its slug is whole.' );
+        self::assertSame( $field, $this->codec()->decode( "material/{$long}" ) );
+    }
+
+    public function test_strip_base_path_knows_a_base_in_another_script(): void {
+        $codec = $this->codec( '%d1%84%d0%b8%d0%bb%d1%8c%d1%82%d1%80' );
+        self::assertSame( '/shop/', $codec->strip_base_path( '/shop/%d1%84%d0%b8%d0%bb%d1%8c%d1%82%d1%80/brand/nike/' ) );
+        self::assertSame( '/shop/', $codec->strip_base_path( '/shop/%D1%84%D0%B8%D0%BB%D1%8C%D1%82%D1%80/brand/nike/' ), 'The way browsers write it.' );
     }
 
     public function test_strip_base_path_removes_filter_suffix(): void {

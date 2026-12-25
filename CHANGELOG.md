@@ -9,8 +9,282 @@ major version. Each version links to its full GitHub release notes.
 
 ## [Unreleased]
 
+A repair release: filters now follow the store as it is, and the admin only says
+what is true.
+
+**After updating**, press **Reindex now** if the admin asks for it. A category
+tree needs it once, for its new parent counts. Relationship, user and term
+facets from ACF, Meta Box or Pods need one more step: open the facet, pick
+another source and then its own again, save and reindex. If it used Match: All,
+set that again. Saving used to drop the setting that turns IDs into names, so
+shoppers saw numbers.
+
+### Fixed: on the store
+
+- **Filters work on category, tag, brand and attribute pages**, and where the
+  shop page is your homepage. They only worked on the main shop page.
+- **Names in Cyrillic, Greek, Arabic, Chinese or any other script filter.** Their
+  addresses show the letters, and earlier addresses forward to them. Your shop
+  page, your category, tag and attribute bases and the word in front of the
+  filters can be in another script, too.
+- **Filtering, and going back, no longer puts a product into the cart again**
+  after a link that adds one.
+- **Lists on ordinary pages follow the filters**: Query Loop and Product
+  Collection blocks and the WooCommerce product shortcodes. A list keeps its
+  own limits, so filtering an "on sale" or hand-picked list never adds products
+  that don't belong in it. The same goes for Bricks, Elementor, Breakdance and
+  Divi (for Divi, copy the new snippet from the guide).
+- **Rebuilding the index no longer empties the shop.** Products keep their old
+  entries until their turn comes. A rebuild that meets a locked table tries
+  again, so a product is never listed under its old and its new category at once.
+- **Orders, imports and the REST API update the index.** Stock, prices and
+  variations changed by WooCommerce itself never reached the filters, so sold-out
+  products stayed under "In stock". When a planned sale starts or ends, the price
+  filter follows as soon as WooCommerce has changed the price. Two orders for one
+  product at the same moment no longer leave it both in stock and sold out.
+- **Facets can be read on a dark page** without any setting. Light shops and
+  colors you picked yourself stay as they are.
+- A filter picked on a product, in the cart, at the checkout or in the account
+  opens the shop with that filter. A `[products]` list there inside
+  `[hof_results]` is still filtered in place.
+- A shop or category page that shows its categories shows the matching products as
+  soon as a filter is on. When a filter leaves one product of a search, the
+  shopper stays on the results instead of landing on that product.
+- A parent category finds and counts everything filed below it, each product
+  once. Of two choices in one branch, the latest wins.
+- Counts, the "N of M products match" line and page numbers leave out what the
+  shop hides, and count products instead of products, pages and posts together.
+  A variable product counts once, whatever the prices of its variations. The bar
+  only names a number that the list below it shows, and large stores no longer
+  count all products again for every filtered page.
+- On a search, the numbers next to the options count only what the search found. A
+  very large search shows the options without numbers.
+- What a shopper has chosen stays visible and ticked, with a 0, when the other
+  filters leave nothing of it. In a filter set to match all, each number says how
+  many products are left once that option is picked too.
+- In a shop that enters prices without tax and shows them with tax, the price
+  filter goes by the prices shoppers see. Prices with cents are no longer marked
+  as invalid.
+- **Drafts, private and pending items stay out of the filters**, and so do their
+  titles. The ones 2.0.0 had indexed leave by themselves after the update. A
+  relationship facet follows when the post it points to is published, renamed or
+  withdrawn.
+- One long name in Cyrillic, Chinese or another script no longer drops up to 500
+  entries from the index.
+- Fields that store several values one by one keep all of them.
+- On a database that is too old for two filters at once (before MySQL 8.0.31 or
+  MariaDB 10.3), the admin says so. Shoppers just saw "no products".
+- "Append filters to the page title" does what it says, with names instead of
+  slugs.
+- The name of a parent category sits next to its checkbox, not in the middle of
+  the row.
+- Range and date boxes have names for screen readers. Each filter chip says which
+  filter it takes off, a color swatch which facet it belongs to, and it is said
+  when the last filter is gone.
+- Shoppers can take filters off without JavaScript, too. The link that clears the
+  filters when no product is found really clears them.
+- A custom field value that begins with a less-than sign, such as "<5 kg", finds
+  its products.
+- `wp hof reindex` keeps Visual DNA colors, and `--post` says when there is no
+  such item.
+- **Pro: a reindex no longer stops at the first product with an image.** It did
+  when WP-Cron ran it. A store with many large images gets through it, too: each
+  run reads as many as it has time for, and the next goes on from there. It reads
+  the medium size that WordPress keeps of each image, which shows the same colors
+  and takes a fraction of the time. A product whose new image is too large for the
+  server stays in the filters.
+- Pro: Visual DNA follows when an image is changed over the REST API or by another
+  plugin, or deleted from the media library. It kept the colors of the old one.
+- **Pro: Visual DNA works more than once.** It stopped reacting after the first
+  filter of any kind. The closest products now come first, and the picked color
+  has a chip to take it off again. An image counts for what it shows. Before, a
+  beige or gray backdrop was taken for its color, and matched every product
+  photographed on the same one.
+- Pro: the cards of the swipe deck show the color or image of each term instead
+  of plain gray, with a name and a number you can read. The wheel points at the
+  choice when a filtered page opens.
+- Pro: the swipe deck follows the other filters. A card without products leaves,
+  and is back below the others once it has some. It kept its old number, never came
+  if it was missing when the page opened, and a filter that was taken off could
+  return with the next swipe.
+- Pro: the wheel gives its result also when another filter changes while it turns,
+  and a shopper who picks an option meanwhile keeps that one. It turns once, not
+  again when it has stopped, and "Clear" puts it back to its start.
+- The public filter endpoint ignores facet names that don't exist, so nobody can
+  fill the statistics with junk. A request takes 200 values per facet, and an
+  impossible number in a price range is ignored instead of emptying the shop.
+- A short database problem no longer leaves a filter without products for minutes
+  on stores with an object cache, and old results don't come back after a reindex.
+- When the database fails while you save a product or a category, the admin asks
+  for a reindex instead of keeping the old values without a word.
+- A facet set to match all values goes back to any of them when you change it to
+  a type without that choice, such as Hierarchy.
+- **Ticking a subcategory picks it.** It used to untick itself again.
+- **A filter chosen on page 2 or later leads to the first page of the filtered
+  list**, not to "page not found", also where a translation has another word for
+  "page" in addresses.
+- A product filter leaves the blog posts on the same page alone.
+- Links to a place on the page, such as "Skip to content", no longer load the
+  shop again.
+- A typed date filters once, when it is complete, instead of after every digit of
+  its year. Where filtering loads the page, it applies with Enter or when you
+  leave the field. The date filter also shows the first and the last date there
+  is.
+- After a search, the cursor is back behind the text. Leaving a price or search
+  field no longer loads the same results a second time.
+- Color swatches keep up with the other filters: their numbers, their sizes, and
+  which colors there are.
+- A filter that is on a page twice, such as in a sidebar and in a drawer, stays
+  the same in both places.
+- Page numbers turn the pages of Query Loop blocks, Product Collection blocks and
+  WooCommerce's product shortcodes, with or without a filter. They go away when
+  everything fits on one page, and come back when it doesn't.
+- A list that can't be updated in place, or a page that can't be fetched, loads
+  with the page, so old products no longer stay under new filters. Lists made with
+  blocks fade while the new products load, like other lists.
+- Going back to a page that was left while it was still filtering shows the
+  filtered products. After two quick choices, the filter used last shows the right
+  numbers and options.
+- Where a block in a product's description makes WordPress load the page for every
+  filter, shoppers stay at their place, and a search they are typing is no longer
+  cut off.
+- A filtered page with other details in its address, such as a newsletter link, no
+  longer names two different addresses to search engines.
+- A sticky post no longer shows up in a filtered list it doesn't belong to.
+- The text next to a switch changes with the switch, and the page title with the
+  filters.
+- Taking off a filter with the keyboard keeps your place, instead of jumping to
+  the top of the page.
+- Filters placed as shortcodes in the templates of a block theme are no longer
+  torn apart by stray line breaks. On its shop pages, checkboxes stand level with
+  their names.
+- The number of a color swatch stands centered below its name. Long names no
+  longer squeeze the x of a filter chip or touch the edge of a button, and facets
+  no longer make a page wider than the screen. On a phone, a word longer than that
+  breaks.
+- Checkboxes follow "Radius, small" from Styles.
+- With readable filter addresses, an option opened in a new tab keeps the filters
+  you picked just before.
+
+### Fixed: in the admin
+
+- **Discard brings back what is saved on your site**, never an older version, and
+  what you type while a save runs is kept. The facets list has the button too. It
+  asks first when it would take back more than the facet you have open.
+- The button that saves your facets is called Save changes everywhere, and the
+  text next to it says what goes live, such as "2 facets changed, 1 deleted".
+- **An expired WordPress session no longer costs you your edits.** The admin
+  renews it by itself. If you were logged out, it says so and saves once you have
+  logged in again.
+- **Renaming a facet that is on your site keeps its slug**, so pages, blocks and
+  links that use it go on working. Changing the slug by hand warns you first.
+- **Styles opens with what you saved last.** Before, the next save could put old
+  colors and custom CSS back on the site.
+- **Styles takes only real colors and sizes.** It adds a # that got lost, and marks
+  what is wrong at its field before anything is saved. A value from an earlier
+  version that no browser can read gives way to the default, so buttons and
+  selected filters no longer turn invisible.
+- Styles has a field for the large radius, and says that your custom CSS is in one
+  place at a time and moves when you choose another.
+- **Saving in the Playground only saves the deck you tuned**, not every unsaved
+  change on the Facets screen.
+- **Links to the documentation open a page again.** All of them led to "page not
+  found". They now go to the wiki of the project.
+- **A reindex can't get stuck.** It used to stay at "Indexing" for good after a
+  crash. Hosts that block background jobs are covered too: an open admin screen
+  moves the job along.
+- The index is only called up to date when it matches your saved facets.
+- Trying a type without a source, or choosing a post type for an older facet, no
+  longer erases the source and settings.
+- A year with one digit too many in a date preview no longer blanks the whole
+  admin and what you hadn't saved.
+- Fluid swatches can be chosen for any attribute or taxonomy. The color and image
+  fields appear on every WooCommerce attribute, and elsewhere once a swatch or
+  Swipe deck facet uses the taxonomy. A term takes only a real color, so a tile
+  without one keeps its letter.
+- Before you switch off a post type that facets use, the admin asks and says how
+  many stop working. Afterwards those facets say why they are empty, and nothing
+  new is suggested for that type.
+- A facet with a very long name gets a slug that fits, and the editor tells you
+  when one you type is too long. Such a facet never showed any values.
+- Names with an ampersand read "Hats & Gloves" in the facet editor, no longer
+  "Hats &amp; Gloves".
+- One-click suggestions skip what you already have and arrive with a slug of
+  their own. "Featured" follows the star in the product list, which WooCommerce
+  has kept as a term since 3.0.
+- Shopper activity counts real shoppers. "Filters that find nothing" shows the
+  names shoppers see, and a combination leaves it once it finds something again. A
+  facet you delete leaves the Dashboard at once.
+- Failed requests say why in plain words and offer another try. A failed save no
+  longer shows a check mark.
+- The search in Help finds pages by what they are about, such as color, price or
+  Elementor, and covers every facet type and page builder.
+- The SEO screen says that addresses with the old word stop working when you
+  change the URL segment.
+- Saving a facet says "Saved". Enter saves the key for Ask. Answers show next to
+  the button you pressed, also on a phone.
+- **Reindex now** says when it is done and how many items it read, on the Facets
+  screen too.
+- The facet editor explains toggles, dates and Visual DNA in plain words.
+- Clearing the key for Ask and deactivating the license ask first. A switch under
+  Post types moves at once, and goes back when the change could not be saved.
+- Entering another source by hand no longer leaves a facet without values when it
+  read a relationship, user or term field before.
+- A facet whose type needs the Pro add-on says Needs Pro while Pro is off, and no
+  longer counts as working.
+- Reset counters clears the numbers on the Dashboard right away.
+- The noindex threshold on the SEO screen is saved when you leave the field, not
+  after every key.
+- Dropdowns have their arrow back, fields look like fields inside wp-admin, small
+  text is easier to read, and help bubbles are no longer cut off.
+- Keyboard focus stays where you are when you save, move or close something, and
+  goes on with the next row after you delete one.
+- The same thing looks the same and has the same name on every screen: buttons,
+  switches, numbers, messages and the state of a facet. The buttons of a screen
+  stand at its top right.
+- Long names and web addresses wrap instead of pushing buttons out of reach. On a
+  phone, each row of a table is a card. The code under Place it breaks only at
+  spaces.
+- The admin loads its own font, no longer scrolls sideways on a phone, and is no
+  longer mirrored on right-to-left sites. Its fields are large enough that an
+  iPhone doesn't zoom in, and its menu shows the screen you are on.
+- Screen readers read what is wrong with a field together with the field.
+- Your own primary color is used for hovers and tints as well, and leaves the logo
+  alone.
+- The Hooked Facet block and the Bricks element pass on their alignment, spacing,
+  ID and classes.
+- Deleting the plugin's data removes all of it.
+
+### Added
+
+- **A menu icon in color.** The cube has its colors, and turns white while its
+  entry is open or pointed at, so you can see it in every admin color scheme. The
+  old one was a flat white shape.
+- Every admin screen and every facet has its own address: a refresh stays where
+  you were, and Back works.
+- The admin asks before you leave the page with unsaved changes, and says so when
+  somebody else changed the facets in the meantime.
+- The Indexer shows when the last reindex finished, or why it stopped. The index
+  status at the top of every screen opens it.
+- In the page builders, an empty facet says why inside the editor. Shoppers never
+  see that.
+- The suggestions include WooCommerce's own brands, and fields from newer
+  versions of Pods.
+- PHP filters: `hof_filter_loop` decides for each list whether it follows the
+  filters, and `hof_reindex_run_seconds` sets how long one background run works.
+
 ### Changed
 
+- The docs say which sources the editor lists, how to use a field that is not in
+  the list, and what each WP-CLI command does. Links between the pages work in the
+  wiki.
+- The stock suggestion is called "In stock now", because it leaves out products
+  sold on backorder.
+- The Dashboard explains how to place a facet, and shows for each one whether it
+  is ready, unsaved or a draft.
+- The preview in the facet editor shows what shoppers get: tiles, buttons, order
+  and numbers as in the shop, and values without products only where the facet
+  shows them. It stays in view while you scroll.
 - **Ready for WordPress.org review.** The plugin passes the WordPress Coding
   Standards security checks Plugin Check runs, with every remaining exception
   explained in the code:

@@ -13,8 +13,12 @@ if ( ! class_exists( 'WP_Term' ) ) {
 	// phpcs:ignore
 	class WP_Term {
 		public int $term_id  = 0;
+		public int $term_taxonomy_id = 0;
 		public string $slug  = '';
 		public string $name  = '';
+		public string $taxonomy = '';
+		public int $parent   = 0;
+		public int $count    = 0;
 
 		/** @param array<string, mixed> $props */
 		public function __construct( array $props = [] ) {

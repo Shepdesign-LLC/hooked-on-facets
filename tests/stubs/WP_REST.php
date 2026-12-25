@@ -2,7 +2,8 @@
 /**
  * Minimal WP_REST_Request / WP_REST_Response stubs for driving REST handler
  * methods directly (no live WordPress). Only the surface the handlers touch:
- * get_param() on the request; data + status on the response.
+ * get_param() on the request; data + status on the response. And the words
+ * WP_REST_Server has for the methods of a route.
  *
  * @package HookedOnFacets\Tests
  */
@@ -17,6 +18,15 @@ if ( ! class_exists( 'WP_REST_Request' ) ) {
         public function get_param( string $key ): mixed {
             return $this->params[ $key ] ?? null;
         }
+    }
+}
+
+if ( ! class_exists( 'WP_REST_Server' ) ) {
+    class WP_REST_Server {
+        public const READABLE  = 'GET';
+        public const CREATABLE = 'POST';
+        public const EDITABLE  = 'POST, PUT, PATCH';
+        public const DELETABLE = 'DELETE';
     }
 }
 

@@ -19,7 +19,7 @@ interface IndexJobs {
     public function can_run_background(): bool;
 
     /**
-     * Queue a background index for only these post types, without truncating.
+     * Queue a background index for only these post types.
      * Null when another job is already running.
      *
      * @param string[] $types

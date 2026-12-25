@@ -1,16 +1,16 @@
 # Facet Type: Visual DNA
 
-Drop an image, paste an image URL, or eyedrop any color visible on screen — the catalog filters to products in the closest matching color term.
+Drop an image, paste an image URL, or pick any color on the screen. The list then shows the products whose images come closest to it, the closest first.
 
 ## what it is
 
-A "view" facet that drives an existing color taxonomy or meta facet. Three input modalities collapse to the same pipeline:
+A facet without a source of its own. The index keeps the main colors of every product's image, and the shopper's color is compared with those (see [palette matching](#v3--palette-matching) below):
 
 ```text
-image → 96×96 canvas → quantize → dominant hex → LAB ΔE → nearest term → store.set(target, [slug])
+image → 96×96 canvas → quantize → main colors → compared with every product → closest products first
 ```
 
-No new resolver path, no per-product image processing at index time. The match runs entirely on the values that *already* live in the target color facet's index, so it's instant and deterministic.
+Until the images are indexed, it filters the **target color facet** by the term with the closest color instead. Either way the facet names the closest term next to the picked color, if it knows the color of any.
 
 ## when to use it
 
@@ -21,9 +21,8 @@ No new resolver path, no per-product image processing at index time. The match r
 
 ## when not to use it
 
-- Stores without color attributes — there's nothing to match against
-- Catalogs where "color" isn't the primary visual axis (pattern, texture, shape matter more) — Visual DNA only matches on dominant color
-- Catalogs that need true visual similarity (not just nearest color) — that's [Visual DNA v2 → indexed ΔE](Roadmap), still on the roadmap
+- Products without images: there is nothing to compare
+- Catalogs where "color" isn't the primary visual axis (pattern, texture, shape matter more): Visual DNA compares colors only
 
 ## configuration
 
@@ -62,10 +61,11 @@ The frontend extracts one dominant color from the input via canvas sampling:
 
 1. **Downsample** the source image to 96×96 (cheap, GPU-friendly, kills JPEG noise).
 2. **Quantize** each pixel to 4 bits per channel → 4096 buckets total.
-3. **Pick** the heaviest bucket that isn't near-white or near-black — unless those are a clear majority, in which case keep them.
-4. Return the **bucket-averaged RGB** as a hex.
+3. **Leave out the backdrop**: a color that runs all along the edge, when most of the middle is something else. Many shops photograph every product on the same one, and then they would all come equally close.
+4. **Pick** the heaviest bucket that isn't near-white or near-black, unless those are a clear majority. Then keep them.
+5. Return the **bucket-averaged RGB** as a hex.
 
-That hex is then compared against the target facet's color terms in **CIE LAB ΔE76** space. The smallest ΔE wins; that term's slug is applied as a filter via the normal store pathway.
+That hex is then compared against the target facet's color terms in **CIE LAB ΔE76** space. The term with the smallest ΔE is named next to the picked color. It is also the filter as long as no image is indexed.
 
 ### where the color terms come from
 
@@ -73,20 +73,20 @@ The renderer builds the term-color map server-side and inlines it on the wrapper
 
 | Target facet kind | Source of hex per term |
 |---|---|
-| **Taxonomy** | `term_meta.swatch_color` (same key the Color Swatch facet uses), falling back to a built-in CSS-name table. |
+| **Taxonomy** | `term_meta._hof_swatch_color` (same key the Color Swatch facet uses), falling back to a built-in CSS-name table. |
 | **Meta / field** | Distinct `facet_value` rows in the index, looked up against the built-in CSS-name table. |
 
 The built-in table covers ~35 common color words (`red`, `navy`, `olive`, `burgundy`, `salmon`, `khaki`, `mint`, etc.) — enough that a vanilla catalog with no per-term color meta still works. Terms that can't be resolved are silently dropped.
 
 ## URL state
 
-Visual DNA writes through to the underlying color facet — it has no URL key of its own.
+The address carries the products it has found, the closest first, 120 at most:
 
 ```text
-?hof[color]=red
+?hof[_visual_ids][0]=57&hof[_visual_ids][1]=51
 ```
 
-Identical wire format to a normal checkbox/radio/dropdown selection. Deep links survive a display swap; the chip in the active-filters bar reads the same.
+The page lists them in that order, unless the shopper sorts by something else. In the bar with the active filters they are one chip, with the label of the facet. Until the images are indexed, the address has the closest term of the target color facet instead, as in `?hof[color][0]=red`.
 
 ## v3 — palette matching
 
@@ -118,8 +118,9 @@ The `bin/verify-visual-dna.{php,sh}` harness regenerates 20 solid + 5 mixed-colo
 ## remaining limitations
 
 - **Color only.** Pattern, shape, texture still aren't factors. A striped red-and-blue shirt and a solid violet shirt may land near each other in LAB space.
+- **The index keeps the backdrop.** Someone who picks a color from it on the screen gets every product photographed on it, in no particular order. A white or black one is left out.
 - **No weighting at query time.** A product with 40% red ranks the same on a red query as a product with 5% red. Weight-aware ranking is a tunable future option.
-- **Index time cost.** Each reindex'd product with an image pays ~30–80 ms for the extraction + (palette-size) inserts. On a 100k-product catalog the initial extraction is meaningful — plan for it on import, or batch via cron. Subsequent saves only re-extract the affected product.
+- **Index time cost.** The index reads the medium size that WordPress keeps of each image, which takes a few milliseconds per product. Where there is none, it reads the original: 30 to 80 ms, more for a large one. On a 100k-product catalog a full reindex takes that long for every one of them, so plan for it. After that, an image is only read again when it changes, not with every order or save.
 
 ## browser support
 

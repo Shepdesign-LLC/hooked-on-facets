@@ -27,7 +27,10 @@ declare(strict_types=1);
 
 namespace HookedOnFacets\Telemetry;
 
+use HookedOnFacets\Activator;
 use HookedOnFacets\Contracts\Bootable;
+use HookedOnFacets\Filter\ActiveFilters;
+use HookedOnFacets\Indexer;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -55,6 +58,9 @@ final class Recorder implements Bootable, LoopHookRecorder {
 
     /** @var array<int, array{facets: array<string, mixed>, zero: bool}> per-request filter events */
     private array $filter_events = [];
+
+    /** @var array<string, array<string, string>> facet → value → what shoppers call it, each looked up once */
+    private array $value_names = [];
 
     private bool $shutdown_registered = false;
 
@@ -85,10 +91,11 @@ final class Recorder implements Bootable, LoopHookRecorder {
 
     /**
      * Record one user filter application: which facets/values were active and
-     * whether the combination matched anything. Called once per filter action
-     * (the REST /filter endpoint), so each call is a genuine usage signal.
-     * Reserved internal keys (`_visual_ids`, `_bin_ids`) are not facets and are
-     * skipped. Buffered in-memory; merged into the option at flush().
+     * whether the combination matched anything. Names come from the URL, so
+     * anything that isn't a configured facet is skipped, reserved keys like
+     * `_bin_ids` included. A page can hold several filtered lists; the shopper
+     * chose once, so the first list speaks for all of them.
+     * Buffered in-memory; merged into the option at flush().
      *
      * @param array<string, mixed> $filter_state
      */
@@ -96,14 +103,8 @@ final class Recorder implements Bootable, LoopHookRecorder {
         if ( count( $this->filter_events ) >= self::SAMPLES_PER_REQUEST ) {
             return;
         }
-        $facets = [];
-        foreach ( $filter_state as $name => $value ) {
-            if ( str_starts_with( (string) $name, '_' ) ) {
-                continue;
-            }
-            $facets[ (string) $name ] = $value;
-        }
-        if ( empty( $facets ) ) {
+        $facets = array_intersect_key( $filter_state, self::facets() );
+        if ( empty( $facets ) || in_array( $facets, array_column( $this->filter_events, 'facets' ), true ) ) {
             return;
         }
         $this->filter_events[] = [ 'facets' => $facets, 'zero' => $result_count === 0 ];
@@ -154,13 +155,16 @@ final class Recorder implements Bootable, LoopHookRecorder {
                         ( $state['facets']['values'][ $name ][ $v ] ?? 0 ) + 1;
                 }
             }
+            $sig = self::filter_signature( $event['facets'] );
             if ( $event['zero'] ) {
-                $sig = self::filter_signature( $event['facets'] );
                 $row = $state['facets']['zero_results'][ $sig ] ?? null;
                 $state['facets']['zero_results'][ $sig ] = [
                     'count' => ( $row['count'] ?? 0 ) + 1,
                     'last'  => $now,
                 ];
+            } else {
+                // It finds something by now: back in stock, or indexed again.
+                unset( $state['facets']['zero_results'][ $sig ] );
             }
         }
         $this->prune_facets( $state );
@@ -187,12 +191,12 @@ final class Recorder implements Bootable, LoopHookRecorder {
             $out = [];
             foreach ( $value as $v ) {
                 if ( is_scalar( $v ) && (string) $v !== '' ) {
-                    $out[] = substr( (string) $v, 0, 191 );
+                    $out[] = Indexer::column_text( (string) $v );
                 }
             }
             return $out;
         }
-        return is_scalar( $value ) && (string) $value !== '' ? [ substr( (string) $value, 0, 191 ) ] : [];
+        return is_scalar( $value ) && (string) $value !== '' ? [ Indexer::column_text( (string) $value ) ] : [];
     }
 
     /**
@@ -216,16 +220,56 @@ final class Recorder implements Bootable, LoopHookRecorder {
             }
             $parts[] = $name . '=' . $body;
         }
-        return substr( implode( '&', $parts ), 0, 191 );
+        return Indexer::column_text( implode( '&', $parts ) );
     }
 
     /**
-     * Keep the persisted facet maps bounded: top N values per facet by count,
-     * and the most-recent zero-result signatures.
+     * What filter_signature() put together: "brand=alder&q=salt & pepper" as
+     * [ 'brand' => 'alder', 'q' => 'salt & pepper' ].
+     *
+     * @return array<string, string>
+     */
+    private static function signature_parts( string $signature ): array {
+        $out = [];
+        foreach ( explode( '&', $signature ) as $part ) {
+            $pair = explode( '=', $part, 2 );
+            if ( isset( $pair[1] ) ) {
+                $out[ $pair[0] ] = $pair[1];
+            } elseif ( $out !== [] ) {
+                $out[ array_key_last( $out ) ] .= '&' . $part; // Part of the value itself.
+            }
+        }
+        return $out;
+    }
+
+    /** @return array<string, array<string, mixed>> configured facets by name */
+    private static function facets(): array {
+        $out = [];
+        foreach ( (array) get_option( Indexer::OPTION_FACETS, [] ) as $facet ) {
+            $name = is_array( $facet ) ? (string) ( $facet['name'] ?? '' ) : '';
+            if ( $name !== '' ) {
+                $out[ $name ] = $facet;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Keep the facet maps bounded: configured facets only, top N values per
+     * facet by count, and the most-recent zero-result signatures.
      *
      * @param array<string, mixed> $state
      */
     private function prune_facets( array &$state ): void {
+        $known = self::facets();
+        foreach ( [ 'usage', 'values' ] as $map ) {
+            $state['facets'][ $map ] = array_intersect_key( $state['facets'][ $map ], $known );
+        }
+        $state['facets']['zero_results'] = array_filter(
+            $state['facets']['zero_results'],
+            static fn( $signature ): bool => array_diff_key( self::signature_parts( (string) $signature ), $known ) === [],
+            ARRAY_FILTER_USE_KEY
+        );
         foreach ( $state['facets']['values'] as $facet => $values ) {
             if ( count( $values ) > self::VALUES_PER_FACET ) {
                 arsort( $values );
@@ -259,6 +303,7 @@ final class Recorder implements Bootable, LoopHookRecorder {
      */
     public function snapshot(): array {
         $state = $this->load_option();
+        $this->prune_facets( $state ); // A facet may be gone since the last write.
 
         $samples = $state['resolver']['samples_ms'];
         $n       = count( $samples );
@@ -337,7 +382,7 @@ final class Recorder implements Bootable, LoopHookRecorder {
      * @return array{
      *   usage:        array<int, array{facet: string, count: int}>,
      *   top_values:   array<string, array<int, array{value: string, count: int}>>,
-     *   zero_results: array<int, array{signature: string, count: int, last: int}>,
+     *   zero_results: array<int, array{signature: string, filters: list<array{facet: string, values: string[]}>, count: int, last: int}>,
      *   total:        int
      * }
      */
@@ -367,6 +412,7 @@ final class Recorder implements Bootable, LoopHookRecorder {
         foreach ( array_slice( $zero, 0, 20, true ) as $sig => $row ) {
             $zero_rows[] = [
                 'signature' => (string) $sig,
+                'filters'   => $this->filters_in_words( (string) $sig ),
                 'count'     => (int) ( $row['count'] ?? 0 ),
                 'last'      => (int) ( $row['last'] ?? 0 ),
             ];
@@ -378,6 +424,59 @@ final class Recorder implements Bootable, LoopHookRecorder {
             'zero_results' => $zero_rows,
             'total'        => $total,
         ];
+    }
+
+    /**
+     * The choices behind a zero-result signature, with the names shoppers see.
+     * A toggle has no values: its label says it all.
+     *
+     * @return list<array{facet: string, values: string[]}>
+     */
+    private function filters_in_words( string $signature ): array {
+        $facets = self::facets();
+        $out    = [];
+        foreach ( self::signature_parts( $signature ) as $name => $body ) {
+            $name    = (string) $name; // A facet can be named after a year.
+            $facet   = $facets[ $name ] ?? [];
+            $display = $facet['display'] ?? '';
+            if ( $display === 'toggle' ) {
+                $values = [];
+            } elseif ( $display === 'search' ) {
+                $values = [ $body ];
+            } elseif ( in_array( $display, [ 'range', 'date_range' ], true ) && preg_match( '/^(-?[\d.]+|)-(-?[\d.]+|)$/', $body, $ends ) ) {
+                $values = array_column( ActiveFilters::describe( [ $name => [ 'min' => $ends[1], 'max' => $ends[2] ] ] ), 'text' );
+            } else {
+                $source = ( $facet['kind'] ?? '' ) === 'taxonomy' ? (string) ( $facet['source'] ?? '' ) : '';
+                $values = array_map( fn( string $value ): string => $this->value_name( $name, $value, $source ), explode( ',', $body ) );
+            }
+            $out[] = [ 'facet' => $name, 'values' => $values ];
+        }
+        return $out;
+    }
+
+    /**
+     * What shoppers call a value. One row of the index says it: reading all of
+     * them, as ActiveFilters::names() does, would hold up the Dashboard of a
+     * large shop. The index doesn't know a term without products.
+     */
+    private function value_name( string $facet, string $value, string $taxonomy ): string {
+        if ( isset( $this->value_names[ $facet ][ $value ] ) ) {
+            return $this->value_names[ $facet ][ $value ];
+        }
+        global $wpdb;
+        $name = $wpdb->get_var( $wpdb->prepare(
+            'SELECT facet_display FROM %i USE INDEX (facet_lookup) WHERE facet_name = %s AND facet_value = %s LIMIT 1',
+            $wpdb->prefix . Activator::TABLE,
+            $facet,
+            $value
+        ) );
+        if ( $name === null && $taxonomy !== '' ) {
+            $term = get_term_by( 'slug', $value, $taxonomy );
+            $name = is_object( $term ) ? $term->name : null;
+        }
+        $name = $name === null ? $value : html_entity_decode( (string) $name, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+
+        return $this->value_names[ $facet ][ $value ] = $name;
     }
 
     /**

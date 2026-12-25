@@ -61,6 +61,11 @@ actually has working rewrite rules behind it.
 - **Repeated keys for multi-value.** Selecting two colors produces
   `color/blue/color/red/`, not a combined segment — this is what keeps the
   encoding reversible without a delimiter-escaping scheme.
+- **Names in other scripts.** A brand called 日本 is `/filter/brand/日本/`, the
+  way WordPress writes its own addresses. The shop page, the category, tag and
+  attribute bases and the base segment can be in another script, too. A name of
+  more than 31 Cyrillic or 21 Chinese letters works as well, but its address
+  shows the encoded form.
 - **Canonical ordering.** Facets appear in the order they're configured in the
   facet builder; values within a facet are sorted by their slug. Two shoppers
   who clicked "red" then "blue" vs. "blue" then "red" land on the exact same
@@ -76,8 +81,8 @@ actually has working rewrite rules behind it.
 
 Only **discrete** facet displays are path-eligible in the first place:
 checkbox, radio, dropdown, toggle, hierarchy, swatch, swipe deck, spin-the-
-wheel, and matrix. Range slider, date range, search, ask, visual DNA, and
-saved bin are always query-tail facets — their values aren't a finite,
+wheel, and matrix. Range, date range, search, ask, visual DNA, and
+saved bin are always query-tail facets: their values aren't a finite,
 slug-mappable set.
 
 Of those, five render a crawlable `<a>` next to each option so no-JS
@@ -94,10 +99,11 @@ per option on top of their own interactive control.
   (deferred to Yoast/Rank Math/AIOSEO/SEOPress when one of those is active and
   managing canonicals). Because ordering is deterministic, every path that
   encodes the same filter state canonicalizes to the same URL.
-- **301 redirects.** Two situations redirect permanently to the canonical
+- **301 redirects.** Three situations redirect permanently to the canonical
   pretty URL: a legacy `?hof[*]` request for a state that has a pretty form,
-  and a non-canonical pretty URL (facets or values out of order,
-  e.g. `/filter/color/red/brand/nike/`). This keeps inbound links and old
+  a non-canonical pretty URL (facets or values out of order,
+  e.g. `/filter/color/red/brand/nike/`), and a name in another script written
+  the way version 2.0.0 did it. This keeps inbound links and old
   bookmarks converging on one URL per filter state instead of fragmenting
   link equity across variants.
 - **Hard 404 on unresolvable paths.** A `/filter/…/` path that doesn't decode
@@ -126,6 +132,10 @@ screen. Change it if:
   "…/category/{term}/filter/…" (the filter segment). HOF detects this and
   shows a warning on the SEO screen naming the colliding term; renaming the
   base segment to anything else resolves it.
+
+Addresses with the old word stop working when you change it: they answer 404,
+also the ones in Google, emails and bookmarks. Nothing forwards them. Decide on a
+word before you turn pretty URLs on.
 
 Changing the base segment (or the enabled toggle) schedules a rewrite-rule
 flush on the next admin page load — it never flushes on a live front-end

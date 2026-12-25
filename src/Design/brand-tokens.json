@@ -9,6 +9,7 @@
     "--hof-danger": "#D85A30",
     "--hof-radius-sm": "6px",
     "--hof-radius-md": "8px",
+    "--hof-radius-lg": "12px",
     "--hof-radius-pill": "999px",
     "--hof-space": "8px",
     "--hof-font-body": "inherit",

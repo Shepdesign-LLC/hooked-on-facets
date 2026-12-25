@@ -15,6 +15,9 @@ declare(strict_types=1);
 namespace HookedOnFacets\Api;
 
 use HookedOnFacets\Admin\SwatchTermFields;
+use HookedOnFacets\Design\CssValue;
+use HookedOnFacets\Facets\Renderer;
+use HookedOnFacets\Filter\Resolver;
 use HookedOnFacets\Indexer;
 
 defined( 'ABSPATH' ) || exit;
@@ -61,9 +64,10 @@ final class FacetPreview {
         $numerics  = self::numeric_bounds( $rows );
         $selection = self::normalize_selection( $selection );
 
-        // A taxonomy facet also shows terms nothing is filed under yet, so
-        // "show values with no results" has something to show.
-        if ( $kind === 'taxonomy' && ! empty( $facet['source'] ) ) {
+        // Only buttons can show terms nothing is filed under, as in the shop.
+        $shows_empty = in_array( $display, [ 'checkbox', 'radio' ], true ) && Renderer::uses_buttons( $facet )
+            && (bool) ( $facet['settings']['show_empty'] ?? true );
+        if ( $shows_empty && $kind === 'taxonomy' && ! empty( $facet['source'] ) ) {
             $values = self::with_empty_terms( $values, (string) $facet['source'] );
         }
         if ( in_array( $display, [ 'swatch', 'swiper' ], true ) ) {
@@ -71,6 +75,7 @@ final class FacetPreview {
         }
 
         $matching = self::match_ids( $rows, $ids, $display, $selection, $facet );
+        $values   = self::left_with_all( $values, $rows, $matching, $display, $selection );
 
         return [
             'post_type' => [ 'slug' => $post_type, 'label' => $noun ],
@@ -79,9 +84,26 @@ final class FacetPreview {
             'total'     => $total,
             'count'     => count( $matching ),
             'sampled'   => $total > count( $ids ),
-            'items'     => $this->items( $matching, $rows, $limit ),
+            'items'     => $this->items( $matching, $display === 'toggle' ? self::switched_on( $rows, $facet ) : $rows, $limit ),
             'ms'        => round( ( microtime( true ) - $started ) * 1000, 1 ),
         ];
+    }
+
+    /**
+     * For a toggle: the rows it looks for, under the facet's own name. What
+     * else an object carries ("outofstock") says nothing about the switch.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @param array<string, mixed>             $facet
+     * @return array<int, array<string, mixed>>
+     */
+    public static function switched_on( array $rows, array $facet ): array {
+        $true  = (string) ( $facet['settings']['true_value'] ?? '1' );
+        $named = [ 'facet_display' => (string) ( $facet['label'] ?? '' ) ];
+        return array_map(
+            static fn( array $r ): array => $named + $r,
+            array_values( array_filter( $rows, static fn( array $r ): bool => (string) $r['facet_value'] === $true ) )
+        );
     }
 
     /**
@@ -97,7 +119,7 @@ final class FacetPreview {
             if ( ! isset( $by[ $v ] ) ) {
                 $by[ $v ] = [
                     'value'     => $v,
-                    'label'     => (string) $r['facet_display'],
+                    'label'     => self::name( (string) $r['facet_display'] ),
                     'term_id'   => $r['term_id'] ?? null,
                     'parent_id' => $r['parent_id'] ?? null,
                     'depth'     => (int) ( $r['depth'] ?? 0 ),
@@ -122,6 +144,25 @@ final class FacetPreview {
             return $b['count'] <=> $a['count'] ?: strcmp( $a['label'], $b['label'] );
         } );
         return $out;
+    }
+
+    /**
+     * With "All" another value leaves fewer items over, and its number says how
+     * many, down to 0, as in the shop.
+     *
+     * @param array<int, array<string, mixed>> $values
+     * @param array<int, array<string, mixed>> $rows
+     * @param int[]                            $matching
+     * @param array<string, mixed>             $selection normalize_selection() output
+     * @return array<int, array<string, mixed>>
+     */
+    public static function left_with_all( array $values, array $rows, array $matching, string $display, array $selection ): array {
+        if ( $selection['values'] === [] || $selection['match'] !== 'all' || ! in_array( $display, Resolver::MATCH_ALL_DISPLAYS, true ) ) {
+            return $values;
+        }
+        $in   = array_flip( $matching );
+        $left = array_column( self::aggregate( array_filter( $rows, static fn( array $r ): bool => isset( $in[ (int) $r['object_id'] ] ) ) ), 'count', 'value' );
+        return array_map( static fn( array $v ): array => array_merge( $v, [ 'count' => $left[ $v['value'] ] ?? 0 ] ), $values );
     }
 
     /**
@@ -193,10 +234,10 @@ final class FacetPreview {
             if ( $selection['q'] === '' ) {
                 return $all_ids;
             }
-            $needle = strtolower( $selection['q'] );
+            $needle = self::plain( $selection['q'] );
             $hit    = [];
             foreach ( $rows as $r ) {
-                if ( str_contains( strtolower( (string) $r['facet_display'] ), $needle ) ) {
+                if ( str_contains( self::plain( (string) $r['facet_display'] ), $needle ) ) {
                     $hit[ (int) $r['object_id'] ] = true;
                 }
             }
@@ -212,27 +253,15 @@ final class FacetPreview {
             return $all_ids;
         }
 
-        // Selecting a parent term also selects everything nested under it.
-        $expanded = [];
-        if ( $display === 'hierarchy' ) {
-            $expanded = self::expand_descendants( $rows, $picked );
-        }
-
         $by_object = [];
         foreach ( $rows as $r ) {
-            $by_object[ (int) $r['object_id'] ][ (string) $r['facet_value'] ] = true;
+            $by_object[ (int) $r['object_id'] ][] = (string) $r['facet_value'];
         }
 
-        $hit = [];
+        $needed = $selection['match'] === 'all' && in_array( $display, Resolver::MATCH_ALL_DISPLAYS, true ) ? count( $picked ) : 1;
+        $hit    = [];
         foreach ( $by_object as $object_id => $has ) {
-            if ( $selection['match'] === 'all' && $display !== 'hierarchy' ) {
-                if ( count( array_diff( $picked, array_keys( $has ) ) ) === 0 ) {
-                    $hit[ $object_id ] = true;
-                }
-                continue;
-            }
-            $wanted = $display === 'hierarchy' ? $expanded : array_fill_keys( $picked, true );
-            if ( array_intersect_key( $has, $wanted ) !== [] ) {
+            if ( count( array_intersect( $picked, $has ) ) >= $needed ) {
                 $hit[ $object_id ] = true;
             }
         }
@@ -240,38 +269,20 @@ final class FacetPreview {
     }
 
     /**
-     * @param array<int, array<string, mixed>> $rows
-     * @param string[]                         $picked term slugs
-     * @return array<string, true> slugs of the picked terms and all their descendants
+     * Text as the store's search compares it: in the database neither case nor
+     * accents count. A fixed locale, because for some WordPress would spell an
+     * umlaut with two letters, which the database doesn't.
      */
-    private static function expand_descendants( array $rows, array $picked ): array {
-        $slug_by_id = [];
-        $parent_of  = [];
-        foreach ( $rows as $r ) {
-            if ( $r['term_id'] === null ) {
-                continue;
-            }
-            $slug_by_id[ (int) $r['term_id'] ] = (string) $r['facet_value'];
-            $parent_of[ (int) $r['term_id'] ]  = (int) ( $r['parent_id'] ?? 0 );
-        }
-        $picked_ids = [];
-        foreach ( $slug_by_id as $id => $slug ) {
-            if ( in_array( $slug, $picked, true ) ) {
-                $picked_ids[ $id ] = true;
-            }
-        }
-        $out = array_fill_keys( $picked, true );
-        foreach ( $parent_of as $id => $_parent ) {
-            $cursor = $id;
-            for ( $guard = 0; $cursor && $guard < 20; $guard++ ) {
-                if ( isset( $picked_ids[ $cursor ] ) ) {
-                    $out[ $slug_by_id[ $id ] ] = true;
-                    break;
-                }
-                $cursor = $parent_of[ $cursor ] ?? 0;
-            }
-        }
-        return $out;
+    private static function plain( string $text ): string {
+        return mb_strtolower( remove_accents( $text, 'en_US' ), 'UTF-8' );
+    }
+
+    /**
+     * A name as shoppers read it. WordPress stores "&" as "&amp;", which a page
+     * turns back and the admin app would print as it is.
+     */
+    private static function name( string $stored ): string {
+        return html_entity_decode( $stored, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
     }
 
     /**
@@ -302,7 +313,7 @@ final class FacetPreview {
             }
             $values[] = [
                 'value'     => (string) $t->slug,
-                'label'     => (string) $t->name,
+                'label'     => self::name( (string) $t->name ),
                 'count'     => 0,
                 'term_id'   => (int) $t->term_id,
                 'parent_id' => ( (int) $t->parent ) ?: null,
@@ -319,9 +330,14 @@ final class FacetPreview {
     private static function with_colors( array $values ): array {
         foreach ( $values as $i => $v ) {
             if ( ! empty( $v['term_id'] ) ) {
-                $color = (string) get_term_meta( (int) $v['term_id'], SwatchTermFields::META_COLOR, true );
+                // 2.0.0 took any word for a color.
+                $color = CssValue::color( (string) get_term_meta( (int) $v['term_id'], SwatchTermFields::META_COLOR, true ) );
                 if ( $color !== '' ) {
                     $values[ $i ]['color'] = $color;
+                }
+                $image = wp_get_attachment_image_url( (int) get_term_meta( (int) $v['term_id'], SwatchTermFields::META_IMAGE, true ), 'thumbnail' );
+                if ( $image ) {
+                    $values[ $i ]['image'] = $image;
                 }
             }
         }
@@ -351,7 +367,7 @@ final class FacetPreview {
 
         $labels = [];
         foreach ( $rows as $r ) {
-            $labels[ (int) $r['object_id'] ][] = (string) $r['facet_display'];
+            $labels[ (int) $r['object_id'] ][] = self::name( (string) $r['facet_display'] );
         }
 
         $out = [];
@@ -360,7 +376,7 @@ final class FacetPreview {
             $image = function_exists( 'get_the_post_thumbnail_url' ) ? get_the_post_thumbnail_url( $id, 'thumbnail' ) : '';
             $out[] = [
                 'id'    => $id,
-                'title' => (string) $p['post_title'],
+                'title' => self::name( (string) $p['post_title'] ),
                 'image' => is_string( $image ) ? $image : '',
                 'meta'  => implode( ', ', array_slice( $labels[ $id ] ?? [], 0, 3 ) ),
             ];

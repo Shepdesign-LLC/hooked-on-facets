@@ -38,13 +38,23 @@ final class IndexerVisualDnaGuardTest extends TestCase {
                 : $default;
         } );
         Functions\when( 'update_option' )->justReturn( true );
+        Functions\when( 'wp_cache_delete' )->justReturn( true );
         Functions\when( 'wp_is_post_revision' )->justReturn( false );
         Functions\when( 'wp_is_post_autosave' )->justReturn( false );
         Functions\when( 'apply_filters' )->returnArg( 2 );
         Functions\when( 'get_post_meta' )->justReturn( [] );
+        Functions\when( 'get_post_status' )->justReturn( 'publish' );
+        Functions\when( 'get_post_type' )->justReturn( 'product' );
 
         $wpdb = Mockery::mock();
         $wpdb->prefix = 'wp_';
+        foreach ( [ 'term_relationships', 'term_taxonomy', 'terms' ] as $table ) {
+            $wpdb->$table = "wp_$table";
+        }
+        $wpdb->shouldReceive( 'prepare' )->andReturnUsing( static fn( $sql ) => $sql );
+        $wpdb->shouldReceive( 'get_results' )->andReturn( [] );
+        $wpdb->shouldReceive( 'suppress_errors' )->andReturn( false );
+        $wpdb->shouldReceive( 'get_var' )->andReturn( '1' ); // It gets the lock.
         foreach ( [ 'delete', 'insert', 'query' ] as $op ) {
             $wpdb->shouldReceive( $op )->andReturnUsing( function () use ( $op ) {
                 $this->calls[ $op ] = ( $this->calls[ $op ] ?? 0 ) + 1;
@@ -70,5 +80,23 @@ final class IndexerVisualDnaGuardTest extends TestCase {
         ( new Indexer() )->on_post_save( 42, $post, true );
 
         self::assertSame( 1, $this->calls['delete'] ?? 0, 'The reindex must still clear the old rows.' );
+    }
+
+    /** The colors stay in the index, and Pro would take them for those of the new picture. */
+    public function test_a_picture_changed_without_pro_needs_a_reindex_once_pro_is_back(): void {
+        $options = [ Indexer::OPTION_FACETS => [ [ 'name' => 'dna', 'kind' => 'view', 'display' => 'visual_dna' ] ], Indexer::BUILT_FOR_OPTION => [ 'dna' => 'with Pro' ] ];
+        Functions\when( 'get_option' )->alias( static function ( $name, $default = false ) use ( &$options ) {
+            return $options[ $name ] ?? $default;
+        } );
+        Functions\when( 'update_option' )->alias( static function ( $name, $value ) use ( &$options ): bool {
+            $options[ $name ] = $value;
+            return true;
+        } );
+
+        ( new Indexer() )->on_picture_changed( 5, 42, '_price', '12' );
+        self::assertSame( [ 'dna' => 'with Pro' ], $options[ Indexer::BUILT_FOR_OPTION ] );
+
+        ( new Indexer() )->on_picture_changed( 5, 42, '_thumbnail_id', '7' );
+        self::assertSame( [], $options[ Indexer::BUILT_FOR_OPTION ] );
     }
 }

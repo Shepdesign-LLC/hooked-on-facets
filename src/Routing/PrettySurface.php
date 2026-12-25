@@ -89,8 +89,7 @@ final class PrettySurface {
         }
 
         $path = (string) ( wp_parse_url( $uri )['path'] ?? '/' );
-        $path = (string) preg_replace( '#/page/[0-9]+/?$#', '/', $path );
-        $base_path = $codec->strip_base_path( $path );
+        $base_path = $codec->strip_base_path( PageNumber::split( $path )[0] );
 
         if ( '/' === $base_path || '' === $base_path ) {
             return null;

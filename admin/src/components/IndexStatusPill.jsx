@@ -1,22 +1,23 @@
+import { indexStatus } from '../lib/indexStatus.js';
 import Tip from './ui/Tip.jsx';
 
 const COPY =
-    'HOF keeps its own fast lookup table of every value you facet on. It updates as you edit content, and a full ' +
-    'rebuild runs in the background when you reindex. Green means no rebuild is running right now.';
+    'Filters read a fast lookup table instead of searching all your content. It updates when you edit something. ' +
+    'A new facet, a different source, a bulk import and some updates of this plugin need a reindex, which you start ' +
+    'on the Indexer screen. Until then shoppers get the old results.';
 
-// Global index state, read from GET /indexer/stats.
-export default function IndexStatusPill({ stats }) {
-    const bg = stats?.background;
-    const running = !!bg?.running;
-    const label = running
-        ? `Indexing ${Math.round(bg.percent || 0)}%`
-        : stats ? 'Index up to date' : 'Index status';
+/**
+ * The state of the whole index. `explain` adds the "?" that says what an index
+ * is. With `onOpen` the words are a button to the screen where you can act.
+ */
+export default function IndexStatusPill({ stats, error = null, explain = true, onOpen = null }) {
+    const { tone, label } = indexStatus(stats, error);
 
     return (
-        <span className={`hof-pill ${running ? 'hof-pill-busy' : stats ? 'hof-pill-good' : ''}`}>
+        <span className={`hof-pill ${tone && `hof-pill-${tone}`}`.trim()}>
             <i aria-hidden="true" />
-            {label}
-            <Tip text={COPY} align="left" />
+            {onOpen ? <button type="button" className="hof-pill-open" onClick={onOpen}>{label}</button> : label}
+            {explain && <Tip text={COPY} align="left" />}
         </span>
     );
 }

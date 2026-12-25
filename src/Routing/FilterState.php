@@ -96,7 +96,7 @@ final class FilterState {
         // coercion) — merge would silently rename facet 56 to facet 0.
         $state = $tail;
         foreach ( $decoded as $name => $values ) {
-            $state[ $name ] = $values;
+            $state[ $name ] = array_slice( $values, 0, Resolver::MAX_VALUES );
         }
         return $state;
     }

@@ -20,12 +20,9 @@ final class Deactivator {
     private function __construct() {}
 
     public static function deactivate(): void {
-        // Clear any pending background-reindex chunks under both schedulers.
-        // The constant is the single source of truth for the hook name.
-        if ( function_exists( 'as_unschedule_all_actions' ) ) {
-            as_unschedule_all_actions( Indexer::BACKGROUND_HOOK, [], Indexer::AS_GROUP );
-        }
-        wp_clear_scheduled_hook( Indexer::BACKGROUND_HOOK );
+        // Nothing answers a scheduled chunk while the plugin is off, and a job
+        // still marked as running would block the next one after reactivation.
+        Indexer::cancel_background_job();
 
         // Drop any short-lived caches we own.
         delete_transient( 'hof_facet_counts' );

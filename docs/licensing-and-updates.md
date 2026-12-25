@@ -31,6 +31,8 @@ The License screen shows the status, the key's last four characters, how many si
 
 An unlicensed or expired Pro keeps working; it just stops receiving updates. Billing and renewals are handled from the link in the Creem receipt email.
 
+If you switch the Pro plugin off, its facets stay saved, but shoppers don't see them. The admin marks them **Needs Pro**. Switch Pro on again, or open the facet and pick another type.
+
 ## Configuration
 
 | Where | Name | What |

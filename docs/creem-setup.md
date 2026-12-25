@@ -193,7 +193,7 @@ The license server needs this token to hand licensed sites the Pro ZIP from the 
 7. Paste the key into **License key** and click **Activate**.
 8. The screen should show **Active**, `Key …XXXX`, `1 of N sites`, and the renewal date if there is one.
 9. Check updates: go to **Dashboard → Updates** and click **Check again**. If a Pro release on GitHub is newer than the installed Pro, it's listed with **Update now**.
-10. Click **Deactivate on this site**. The screen goes back to **Not activated**, and the slot is free again in Creem.
+10. Click **Deactivate on this site** and confirm. The screen goes back to **Not activated**, and the slot is free again in Creem.
 
 If activation fails, the message under the field says why: unknown key, too many sites, expired, or "Couldn't reach the license server". For the last one, re-check `/api/health` from Part 5.
 

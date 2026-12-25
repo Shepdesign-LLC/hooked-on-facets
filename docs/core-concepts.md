@@ -20,14 +20,14 @@ HOF maintains a **custom index table** that flattens facet data into a fast look
 flowchart LR
     A[Product / Post created or updated] --> B[Indexer hook fires]
     B --> C[(HOF index tables)]
-    D[Visitor clicks facet] --> E[Frontend signal updates]
-    E --> F[REST request to HOF endpoint]
+    D[Visitor clicks facet] --> E[Filter goes into the address]
+    E --> F[Browser fetches the filtered page]
     F --> C
     C --> G[Filtered IDs returned]
     G --> H[Listing re-renders]
 ```
 
-The indexer is **event-driven** — it updates when a product changes, not on a cron. (A scheduled full re-index is available for cases where the event hook misses something.)
+The indexer is **event-driven**: it updates when a product changes, not on a schedule. After a bulk import, or if something ever looks out of date, choose **Reindex now** on the **Indexer** screen or run `wp hof reindex`.
 
 ## facet types
 
@@ -38,7 +38,7 @@ HOF ships **16 facet types**. A representative handful:
 | [Checkbox](Facet-Type-Checkbox) | Multi-select categories, tags, attributes |
 | [Radio](Facet-Type-Radio) | Single-select (rare but useful) |
 | [Dropdown](Facet-Type-Dropdown) | Long lists where space matters |
-| [Range Slider](Facet-Type-Range-Slider) | Price, weight, numeric meta |
+| [Range](Facet-Type-Range-Slider) | Price, weight, numeric meta |
 | [Date Range](Facet-Type-Date-Range) | Events, posts by published date |
 | [Search](Facet-Type-Search) | Free-text within the result set |
 | [Hierarchy](Facet-Type-Hierarchy) | Nested taxonomies (category > sub-category) |
@@ -46,6 +46,25 @@ HOF ships **16 facet types**. A representative handful:
 | [Toggle](Facet-Type-Toggle) | Boolean filters ("In stock", "On sale") |
 
 → Full [Facet Types catalog](Facet-Types) with all 16 types, a decision tree, and the shared config schema.
+
+## sources
+
+Most facets read one source. [Ask](Facet-Type-Ask), [Visual DNA](Facet-Type-Visual-DNA), [Pagination](Facet-Type-Pagination) and [Saved bin](Facet-Type-Saved-Bin) read none.
+
+The editor lists what the post type under **Applies to** has to offer:
+
+| Group | What is in it |
+|---|---|
+| Attributes | WooCommerce attributes such as color or size, also those without a value yet |
+| Taxonomies | Categories, tags, brands and the taxonomies of your own post types, also empty ones |
+| Fields | Price, stock and featured from WooCommerce, and fields from ACF, Meta Box or Pods with choices, numbers, dates, text or a yes or no. Each shows up once an item has it filled in |
+| Text search | The title of each item |
+
+The number next to a source says how many values it has. Fields that hold a number, a date, a yes or no, or text have none.
+
+A custom field from anywhere else is not in the list. Open **Enter a source by hand**, choose **Post meta** and type the key of the field.
+
+The source decides which types make sense. A range needs a number, a date range a date, a toggle a yes/no field, a search a title or a text field, and a hierarchy a taxonomy that can be nested. For every source in the list, the editor says why a type doesn't fit.
 
 ## state lives in the URL
 

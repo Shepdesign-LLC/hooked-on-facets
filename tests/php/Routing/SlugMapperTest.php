@@ -10,6 +10,7 @@ namespace HookedOnFacets\Tests\Routing;
 use Brain\Monkey;
 use Brain\Monkey\Functions;
 use HookedOnFacets\Routing\SlugMapper;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -55,8 +56,12 @@ final class SlugMapperTest extends TestCase {
         $query_count = &$this->query_count;
         $last_sql    = &$this->last_sql;
         $GLOBALS['wpdb'] = new class( $rows, $query_count, $last_sql ) {
-            public string $prefix = 'wp_';
-            public function __construct( private array &$rows, private int &$query_count, private string &$last_sql ) {}
+            public string $prefix     = 'wp_';
+            public string $last_error = '';
+            public ?object $dbh;
+            public function __construct( private array &$rows, private int &$query_count, private string &$last_sql ) {
+                $this->dbh = (object) [];
+            }
             public function prepare( string $sql, ...$args ): string {
                 return \HookedOnFacets\Tests\Support\FakePrepare::sql( $sql, $args );
             }
@@ -148,6 +153,29 @@ final class SlugMapperTest extends TestCase {
         $cold = $this->mapper( [ [ 'name' => 'brand', 'kind' => 'taxonomy' ] ] );
         self::assertSame( 'nike', $cold->slug( 'brand', 'nike' ) );
         self::assertSame( 1, $this->query_count );
+    }
+
+    #[DataProvider( 'trouble' )]
+    public function test_a_failed_query_is_not_remembered_as_a_facet_without_values( string $error, ?object $connection ): void {
+        global $wpdb;
+        $by_name                          = [ 'brand' => [ 'name' => 'brand', 'kind' => 'taxonomy' ] ];
+        [ $wpdb->last_error, $wpdb->dbh ] = [ $error, $connection ];
+        self::assertNull( ( new SlugMapper( $by_name ) )->value( 'brand', 'nike' ) );
+
+        $this->rows['brand']              = [ 'nike' ];
+        [ $wpdb->last_error, $wpdb->dbh ] = [ '', (object) [] ];
+
+        self::assertSame( 'nike', ( new SlugMapper( $by_name ) )->value( 'brand', 'nike' ), 'The next visitor finds the page.' );
+        ( new SlugMapper( $by_name ) )->value( 'brand', 'nike' );
+        self::assertSame( 2, $this->query_count, 'That answer is remembered.' );
+    }
+
+    /** @return array<string, array{0: string, 1: ?object}> */
+    public static function trouble(): array {
+        return [
+            'the query fails'        => [ 'Lock wait timeout exceeded; try restarting transaction', (object) [] ],
+            'the connection is gone' => [ '', null ],
+        ];
     }
 
     public function test_real_value_colliding_with_generated_suffix_stays_bijective(): void {

@@ -30,11 +30,10 @@
  *                  return;
  *              }
  *              // Scope to the Blog-module loop you want filtered, then:
- *              $args = hof_divi_query_args( $q->query_vars );
- *              if ( isset( $args['post__in'] ) ) {
- *                  $q->set( 'post__in', $args['post__in'] );
+ *              foreach ( hof_divi_query_args( $q->query_vars ) as $name => $value ) {
+ *                  $q->set( $name, $value );
  *              }
- *          } );
+ *          }, 5 ); // Before QueryHook, which tells the filter bar about this loop.
  *
  *      register_hooks() loads the helper file; the logic lives here in
  *      query_args() so it's unit-testable with a mocked resolver.
@@ -65,12 +64,12 @@ namespace HookedOnFacets\Integrations;
 
 use HookedOnFacets\Contracts\Bootable;
 use HookedOnFacets\Filter\IdResolver;
-use HookedOnFacets\Filter\Resolver;
 use HookedOnFacets\Telemetry\LoopHookRecorder;
 
 defined( 'ABSPATH' ) || exit;
 
 final class Divi implements Bootable {
+    use FiltersLoops;
 
     public function __construct(
         private readonly IdResolver $resolver,
@@ -117,41 +116,13 @@ final class Divi implements Bootable {
      * Merge HOF's URL-derived filter state into a Divi loop's WP_Query args.
      *
      * The caller passes their loop's base args (post type, ordering,
-     * per-page) and we layer post__in on top — HOF wins on post__in when
-     * filters are active.
+     * per-page) and we layer post__in on top. A list of products they gave the
+     * loop is narrowed, not replaced.
      *
      * @param array<string, mixed> $base_args The loop's own WP_Query args.
      * @return array<string, mixed>
      */
     public function query_args( array $base_args = [] ): array {
-        $filter_state = Resolver::parse_request_filters();
-        if ( empty( $filter_state ) ) {
-            return $base_args; // No ?hof[*] params → loop runs its normal query.
-        }
-
-        $ids = $this->resolver->resolve_ids( $filter_state );
-        if ( $ids === null ) {
-            return $base_args; // No recognized facet → leave the loop alone.
-        }
-
-        // [0] is the canonical "no results" sentinel for post__in — matches
-        // QueryHook and the Elementor / Bricks / Breakdance bridges on the
-        // same case.
-        $base_args['post__in'] = ! empty( $ids ) ? $ids : [ 0 ];
-
-        $this->recorder?->record_loop_hook( 'divi:' . $this->guess_post_type( $base_args ) );
-
-        return $base_args;
-    }
-
-    /**
-     * @param array<string, mixed> $args
-     */
-    private function guess_post_type( array $args ): string {
-        $pt = $args['post_type'] ?? '';
-        if ( is_array( $pt ) ) {
-            $pt = $pt[0] ?? '';
-        }
-        return is_string( $pt ) && $pt !== '' ? $pt : 'unknown';
+        return $this->narrow( 'divi', $base_args );
     }
 }

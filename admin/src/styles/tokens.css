@@ -1,4 +1,4 @@
-/* HOF design tokens — defaults.
+/* Admin design tokens: the defaults.
    PHP injects an inline <style> block that overrides these from the
    hof_admin_css_tokens filter, so this file is the fallback when filters
    are quiet. Same custom-property names as the public runtime.
@@ -40,7 +40,7 @@ body.toplevel_page_hooked-on-facets,
     --hof-color-line:  #E6E4DF;
     --hof-color-ink:   #1C1B19;
     --hof-color-muted: #62615C;
-    --hof-color-faint: #8C8B85;
+    --hof-color-faint: #706F69;
 
     --hof-color-ink-900: #1A1A19;
     --hof-color-ink-700: #5F5E5A;
@@ -66,11 +66,17 @@ body.toplevel_page_hooked-on-facets,
     --hof-shadow-sm: 0 1px 2px rgb(28 27 25 / 0.04), 0 2px 8px rgb(28 27 25 / 0.04);
     --hof-shadow-lg: 0 12px 40px rgb(28 27 25 / 0.12), 0 2px 6px rgb(28 27 25 / 0.05);
 
-    /* Semantic tokens — what component CSS reads. */
+    /* Semantic tokens: what component CSS reads.
+
+       A site can save its own primary and danger color on Styles, so every
+       shade of them is mixed from the saved one. The plain accents are for
+       borders, dots and fills. Words take the -text shades, which bring the
+       brand colors to 4.5:1 (tests/js/admin-contrast.test.js measures it). */
     --hof-primary:       var(--hof-color-hook-purple);
-    --hof-primary-deep:  var(--hof-color-purple-700);
-    --hof-primary-light: var(--hof-color-purple-400);
+    --hof-primary-deep:  color-mix(in srgb, var(--hof-primary) 72%, black);
+    --hof-primary-light: color-mix(in srgb, var(--hof-primary) 74%, white);
     --hof-primary-tint:  color-mix(in srgb, var(--hof-primary) 9%, var(--hof-surface));
+    --hof-primary-text:  color-mix(in srgb, var(--hof-primary) 85%, var(--hof-text));
     --hof-ring:          color-mix(in srgb, var(--hof-primary) 28%, transparent);
     --hof-focus-ring:    0 0 0 3px var(--hof-ring);
     --hof-on-primary:    #FFFFFF;
@@ -78,13 +84,17 @@ body.toplevel_page_hooked-on-facets,
     --hof-bg:            var(--hof-color-page);
     --hof-tint:          var(--hof-color-tint);
     --hof-border:        var(--hof-color-line);
+    /* The edge of a field, box or switch: 3:1 on a card, the page and the tint. */
+    --hof-control-border: var(--hof-color-ink-500);
     --hof-text:          var(--hof-color-ink);
     --hof-muted:         var(--hof-color-muted);
     --hof-faint:         var(--hof-color-faint);
     --hof-danger:        var(--hof-color-facet-coral);
-    --hof-danger-tint:   var(--hof-color-coral-50);
+    --hof-danger-tint:   color-mix(in srgb, var(--hof-danger) 12%, var(--hof-surface));
+    --hof-danger-text:   color-mix(in srgb, var(--hof-danger) 75%, var(--hof-text));
     --hof-good:          var(--hof-color-signal-green);
     --hof-good-tint:     color-mix(in srgb, var(--hof-good) 10%, var(--hof-surface));
+    --hof-good-text:     color-mix(in srgb, var(--hof-good) 88%, var(--hof-text));
     --hof-scrim:         color-mix(in srgb, var(--hof-color-ink) 35%, transparent);
     --hof-radius-ui:     var(--hof-radius-sm);
     --hof-space:         8px;

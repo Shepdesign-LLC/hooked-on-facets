@@ -25,4 +25,13 @@ interface LoopHookRecorder {
      * than per-request identifiers.
      */
     public function record_loop_hook( string $signature ): void;
+
+    /**
+     * Count what a shopper picked. The same choice twice in one page view, for
+     * two lists on the page, counts once.
+     *
+     * @param array<string, mixed> $filter_state
+     * @param int                  $result_count How many items match.
+     */
+    public function record_filter_usage( array $filter_state, int $result_count ): void;
 }

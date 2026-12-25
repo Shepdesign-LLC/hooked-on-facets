@@ -22,9 +22,16 @@ declare(strict_types=1);
 
 namespace HookedOnFacets\Facets;
 
+use HookedOnFacets\Activator;
 use HookedOnFacets\Admin\SwatchTermFields;
+use HookedOnFacets\Design\CssValue;
+use HookedOnFacets\Filter\ActiveFilters;
 use HookedOnFacets\Filter\Resolver;
+use HookedOnFacets\Filter\SearchMatches;
+use HookedOnFacets\Frontend\PageAddress;
+use HookedOnFacets\Frontend\PageLists;
 use HookedOnFacets\Indexer;
+use HookedOnFacets\QueryHook;
 use HookedOnFacets\Routing\FilterState;
 use HookedOnFacets\Routing\PrettySurface;
 use HookedOnFacets\Routing\PrettyUrls;
@@ -33,8 +40,26 @@ defined( 'ABSPATH' ) || exit;
 
 final class Renderer {
 
+    /** Holds the place of the number of matches while the page is being drawn. */
+    private const MATCHES_LATER = '<!-- hof-matches -->';
+
+    /** Holds the place of the page numbers, by slug, while their list is not drawn yet. */
+    private const PAGES_LATER = '<!-- hof-pages:%s -->';
+
+    /** The transient with how many items there are. Goes when the plugin does. */
+    private const TOTALS = 'hof_facet_counts';
+
+    /** @var array<string, int> How many copies of each radio facet are on the page so far. */
+    private array $radio_copies = [];
+
+    /** @var array<string, array<string, mixed>> The facets on the page so far, by slug. */
+    private array $drawn = [];
+
     /** Per-request cache of the resolver result. */
     private ?array $resolve_cache = null;
+
+    /** Whether the numbers hold for this page. Nobody counts within a search that finds very many items. */
+    private bool $numbers = true;
 
     /** @var array<string, array<string, string>> Per-request cache of all_values_for(). */
     private array $all_values_cache = [];
@@ -50,9 +75,11 @@ final class Renderer {
             return '';
         }
 
+        $this->drawn[ $name ] = $facet;
+
         $state         = Resolver::parse_request_filters();
         $current_value = $state[ $name ] ?? null;
-        $counts        = $this->counts_for( $name );
+        $counts        = self::with_chosen( $name, (array) $current_value, $this->counts_for( $name ) );
         $display       = (string) ( $facet['display'] ?? 'checkbox' );
 
         /**
@@ -63,7 +90,11 @@ final class Renderer {
          */
         $external = apply_filters( 'hof_facet_renderers', [] );
         if ( isset( $external[ $display ] ) && is_callable( $external[ $display ] ) ) {
-            return self::with_facet_class( (string) call_user_func( $external[ $display ], $facet, $current_value, $counts ), $name );
+            $html = (string) call_user_func( $external[ $display ], $facet, $current_value, $counts );
+            if ( ! $this->numbers ) {
+                $html = (string) preg_replace( '/(\sdata-hof-count="[^"]*"[^>]*>)[^<]*/', '$1', $html ); // As in number().
+            }
+            return self::with_facet_class( $html, $name );
         }
 
         return self::with_facet_class( match ( $display ) {
@@ -75,7 +106,7 @@ final class Renderer {
             'dropdown'    => $this->render_dropdown( $facet, (array) $current_value, $counts ),
             'toggle'      => $this->render_toggle( $facet, (array) $current_value ),
             'hierarchy'   => $this->render_hierarchy( $facet, (array) $current_value, $counts ),
-            'pagination'  => $this->render_pagination( $facet ),
+            'pagination'  => $this->pages_later( $name ) ?? $this->render_pagination( $facet ),
             // Retired displays — fall through to checkbox so stored configs
             // pointing at them don't crash the page:
             //   - 'venn' / 'upset' (matrix UX confused users; the active
@@ -113,132 +144,64 @@ final class Renderer {
 
     /**
      * Render the "active filters" summary bar — one chip per applied filter,
-     * a Clear-all link, and a live "N of M products match" count.
+     * a Clear-all link, and a live "N of M products match" count. The script
+     * takes the links over; without it they lead to the page they stand for.
      *
      * The single feedback layer that makes the matrix facets (Venn, UpSet)
      * comprehensible: even when the dot-and-line visual is hard to read, the
      * chip strip tells the user exactly which terms are filtering the result
      * and the count tells them how many products match.
      *
-     * Returns '' when no filters are active (the bar hides itself rather
-     * than showing an empty card).
+     * Without filters the bar is there but hidden, so the first one picked has
+     * a place to appear. What it says then is for the script to announce.
      */
     public function render_active_filters(): string {
-        $state  = Resolver::parse_request_filters();
-        $facets = $this->configured_facets();
-        $defs   = [];
-        foreach ( $facets as $f ) {
-            if ( isset( $f['name'] ) ) {
-                $defs[ (string) $f['name'] ] = $f;
-            }
-        }
+        $state = Resolver::parse_request_filters();
+        $chips = ActiveFilters::describe( $state );
 
-        // Build chip rows from the active filter state.
-        $chips = [];
-        foreach ( $state as $facet_name => $value ) {
-            if ( ! isset( $defs[ $facet_name ] ) ) {
-                continue;
-            }
-            $facet = $defs[ $facet_name ];
-            $label = (string) ( $facet['label'] ?? $facet_name );
-
-            // Range: one chip with min – max.
-            if ( is_array( $value ) && ( isset( $value['min'] ) || isset( $value['max'] ) ) ) {
-                $fmt  = static function ( $n ) {
-                    // Trim trailing zeros only AFTER a decimal point, then
-                    // the dot if nothing's left. "10.000" → "10", "10.50" → "10.5".
-                    $s = (string) (float) $n;
-                    return strpos( $s, '.' ) !== false
-                        ? rtrim( rtrim( $s, '0' ), '.' )
-                        : $s;
-                };
-                $min  = isset( $value['min'] ) ? $fmt( $value['min'] ) : '';
-                $max  = isset( $value['max'] ) ? $fmt( $value['max'] ) : '';
-                $body = $min !== '' && $max !== '' ? "{$min} – {$max}" : ( $min !== '' ? ">= {$min}" : "<= {$max}" );
-                $chips[] = [
-                    'facet'        => $facet_name,
-                    'facet_label'  => $label,
-                    'value'        => '',           // empty means "remove the whole facet"
-                    'value_label'  => $body,
-                    'kind'         => 'range',
-                ];
-                continue;
-            }
-
-            // Multi-value: one chip per value. Look up display names from
-            // the index in one batched query per facet.
-            $values = is_array( $value ) ? $value : [ $value ];
-            $values = array_values( array_filter(
-                array_map( static fn( $v ) => is_scalar( $v ) ? (string) $v : null, $values ),
-                static fn( $v ) => $v !== null && $v !== ''
-            ) );
-            if ( empty( $values ) ) {
-                continue;
-            }
-
-            $displays = $this->display_names_for( $facet_name, $values );
-            foreach ( $values as $v ) {
-                $chips[] = [
-                    'facet'       => $facet_name,
-                    'facet_label' => $label,
-                    'value'       => $v,
-                    'value_label' => $displays[ $v ] ?? $v,
-                    'kind'        => 'value',
-                ];
-            }
+        // Within a page the list mostly comes after the bar.
+        $later = $chips !== [] && self::own_list() === null && doing_filter( 'the_content' );
+        if ( $later ) {
+            add_filter( 'the_content', [ $this, 'fill_in_matches' ], PHP_INT_MAX );
         }
 
         // Always render the wrapper so the refresh swap can find it. Inner
         // content is empty when no filters are active.
-        $matched_count = null;
-        $total_count   = null;
-        if ( ! empty( $chips ) ) {
-            $ids = $this->resolver->resolve_ids( $state );
-            if ( is_array( $ids ) ) {
-                $matched_count = count( $ids );
-            }
-            // Total = unfiltered catalog count over the indexed post types.
-            global $wpdb;
-            $table = $wpdb->prefix . \HookedOnFacets\Activator::TABLE;
-            $total_count = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(DISTINCT object_id) FROM %i', $table ) );
-        }
-
         ob_start();
         ?>
         <div class="hof-active-filters"
              data-hof-active-filters
+             data-hof-all-off="<?php esc_attr_e( 'All filters are off.', 'hooked-on-facets' ); ?>"
              <?php if ( empty( $chips ) ) echo 'hidden'; ?>>
             <?php if ( ! empty( $chips ) ) : ?>
-                <p class="hof-active-filters-count">
-                    <?php if ( $matched_count !== null && $total_count !== null ) : ?>
-                        <strong><?php echo number_format( $matched_count ); ?></strong>
-                        of <?php echo number_format( $total_count ); ?> products match.
-                    <?php else : ?>
-                        Active filters applied.
-                    <?php endif; ?>
-                </p>
-                <div class="hof-active-filters-chips" role="list">
-                    <span class="hof-active-filters-eyebrow">Filtering by</span>
-                    <?php foreach ( $chips as $chip ) : ?>
-                        <button type="button"
-                                role="listitem"
-                                class="hof-active-filters-chip"
-                                data-hof-active-chip
-                                data-hof-active-facet="<?php echo esc_attr( $chip['facet'] ); ?>"
-                                data-hof-active-value="<?php echo esc_attr( $chip['value'] ); ?>"
-                                aria-label="<?php echo esc_attr( sprintf( 'Remove %s filter: %s', $chip['facet_label'], $chip['value_label'] ) ); ?>">
-                            <span class="hof-active-filters-chip-label">
-                                <?php echo esc_html( $chip['facet_label'] ); ?>:
-                                <strong><?php echo esc_html( $chip['value_label'] ); ?></strong>
+                <p class="hof-active-filters-count"><?php echo $later ? self::MATCHES_LATER : $this->matches_sentence( $state ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in matches_sentence(). ?></p>
+                <div class="hof-active-filters-chips">
+                    <span class="hof-active-filters-eyebrow"><?php esc_html_e( 'Filtering by', 'hooked-on-facets' ); ?></span>
+                    <span class="hof-active-filters-list" role="list" aria-label="<?php esc_attr_e( 'Active filters', 'hooked-on-facets' ); ?>">
+                        <?php foreach ( $chips as $chip ) : ?>
+                            <span class="hof-active-filters-item" role="listitem">
+                                <span class="hof-active-filters-chip"
+                                      data-hof-active-chip
+                                      data-hof-active-facet="<?php echo esc_attr( $chip['facet'] ); ?>"
+                                      data-hof-active-value="<?php echo esc_attr( $chip['value'] ); ?>">
+                                    <a class="hof-active-filters-link"
+                                       href="<?php echo esc_url( PageAddress::with( self::without_choice( $state, $chip['facet'], $chip['value'] ) ) ); ?>"
+                                       aria-label="<?php echo esc_attr( sprintf( /* translators: %s: a filter, such as "Color: Red" */ __( 'Remove filter %s', 'hooked-on-facets' ), rtrim( "{$chip['label']}: {$chip['text']}", ': ' ) ) ); ?>">
+                                        <span class="hof-active-filters-chip-label">
+                                            <?php if ( $chip['text'] === '' ) : ?>
+                                                <strong><?php echo esc_html( $chip['label'] ); ?></strong>
+                                            <?php else : ?>
+                                                <?php echo esc_html( $chip['label'] ); ?>:
+                                                <strong><?php echo esc_html( $chip['text'] ); ?></strong>
+                                            <?php endif; ?>
+                                        </span>
+                                        <span class="hof-active-filters-chip-x" aria-hidden="true">×</span>
+                                    </a>
+                                </span>
                             </span>
-                            <span class="hof-active-filters-chip-x" aria-hidden="true">×</span>
-                        </button>
-                    <?php endforeach; ?>
-                    <button type="button"
-                            class="hof-active-filters-clear"
-                            data-hof-reset>
-                        Clear all
-                    </button>
+                        <?php endforeach; ?>
+                    </span>
+                    <span class="hof-active-filters-clear" data-hof-reset><a class="hof-active-filters-link" href="<?php echo esc_url( PageAddress::with( [] ) ); ?>"><?php esc_html_e( 'Clear all', 'hooked-on-facets' ); ?></a></span>
                 </div>
             <?php endif; ?>
         </div>
@@ -247,34 +210,138 @@ final class Renderer {
     }
 
     /**
-     * Batched lookup: facet_value → facet_display for one facet.
+     * The filters with one choice taken back: a value, or the whole facet for ''.
      *
-     * @param array<int, string> $values
-     * @return array<string, string>
+     * @param array<string, mixed> $state
+     * @return array<string, mixed>
      */
-    private function display_names_for( string $facet_name, array $values ): array {
-        if ( empty( $values ) ) {
-            return [];
+    private static function without_choice( array $state, string $facet, string $value ): array {
+        $left            = array_filter( (array) $state[ $facet ], static fn( mixed $v ): bool => is_scalar( $v ) && (string) $v !== $value );
+        $state[ $facet ] = $value === '' ? [] : array_values( $left );
+        return array_filter( $state, static fn( mixed $picked ): bool => $picked !== [] );
+    }
+
+    /** The number of matches, once the page with the list has been drawn. */
+    public function fill_in_matches( string $content ): string {
+        return str_replace( self::MATCHES_LATER, $this->matches_sentence( Resolver::parse_request_filters() ), $content );
+    }
+
+    /**
+     * "4 of 12 products match.", escaped, with the first number in bold.
+     *
+     * Lists on an ordinary page may have limits of their own, such as "On
+     * sale". So there the number is what they have found, and it is compared
+     * with everything only if they show everything that matches.
+     *
+     * @param array<string, mixed> $state
+     */
+    private function matches_sentence( array $state ): string {
+        [ 'type' => $type, 'whole' => $whole ] = $this->listed( $state );
+        $matches = $this->matches( $state );
+        if ( self::own_list() === null ) {
+            $found   = PageLists::show_the_same() ? PageLists::found() : null;
+            $whole   = $whole && $found === $matches;
+            $matches = $found;
         }
+        if ( $matches === null ) {
+            return esc_html__( 'Active filters applied.', 'hooked-on-facets' );
+        }
+        $products = $type === 'product';
+        $number   = '<strong>' . esc_html( number_format_i18n( $matches ) ) . '</strong>';
+
+        if ( ! $whole ) {
+            $format = $products
+                /* translators: %s: number of products */
+                ? _n( '%s product matches.', '%s products match.', $matches, 'hooked-on-facets' )
+                /* translators: %s: number of items */
+                : _n( '%s item matches.', '%s items match.', $matches, 'hooked-on-facets' );
+            return sprintf( esc_html( $format ), $number );
+        }
+        $format = $products
+            /* translators: 1: number of products that match, 2: number of products */
+            ? _n( '%1$s of %2$s products matches.', '%1$s of %2$s products match.', $matches, 'hooked-on-facets' )
+            /* translators: 1: number of items that match, 2: number of items */
+            : _n( '%1$s of %2$s items matches.', '%1$s of %2$s items match.', $matches, 'hooked-on-facets' );
+        return sprintf( esc_html( $format ), $number, esc_html( number_format_i18n( self::count_listed( $type ) ) ) );
+    }
+
+    /**
+     * How many items of a post type this page would list without filters. Every
+     * filtered page says so, and a large store takes long to count, so it is
+     * only counted again after a change to the index.
+     */
+    private static function count_listed( string $type ): int {
         global $wpdb;
-        $table = $wpdb->prefix . \HookedOnFacets\Activator::TABLE;
-
-        $placeholders = implode( ', ', array_fill( 0, count( $values ), '%s' ) );
-        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name comes from $wpdb; the IN () list is generated %d/%s placeholders; all values are passed to prepare().
-        $rows = $wpdb->get_results( $wpdb->prepare(
-            "SELECT DISTINCT facet_value, facet_display
-             FROM {$table} USE INDEX (facet_lookup)
-             WHERE facet_name = %s
-             AND facet_value IN ({$placeholders})",
-            array_merge( [ $facet_name ], $values )
-        ), ARRAY_A );
-        // phpcs:enable
-
-        $out = [];
-        foreach ( (array) $rows as $r ) {
-            $out[ (string) $r['facet_value'] ] = (string) $r['facet_display'];
+        $left_out = self::unlisted_terms();
+        $key      = implode( ',', [ $type, ...$left_out ] );
+        $version  = (int) get_option( Resolver::VERSION_OPTION, 0 );
+        $totals   = get_transient( self::TOTALS )[ $version ] ?? [];
+        if ( isset( $totals[ $key ] ) ) {
+            return $totals[ $key ];
         }
-        return $out;
+
+        $totals[ $key ] = Indexer::count_objects( $type );
+        if ( $left_out !== [] ) {
+            $placeholders = implode( ', ', array_fill( 0, count( $left_out ), '%d' ) );
+            // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- the IN () list is generated %d placeholders; every value is prepared.
+            $totals[ $key ] -= (int) $wpdb->get_var( $wpdb->prepare(
+                "SELECT COUNT(DISTINCT r.object_id) FROM %i r
+                 WHERE r.term_taxonomy_id IN ({$placeholders}) AND EXISTS ( SELECT 1 FROM %i i WHERE i.object_id = r.object_id )",
+                array_merge( [ $wpdb->term_relationships ], $left_out, [ $wpdb->prefix . Activator::TABLE ] )
+            ) );
+            // phpcs:enable
+        }
+        set_transient( self::TOTALS, [ $version => $totals ], 86400 ); // With an end, or WordPress would load it on every page.
+        return $totals[ $key ];
+    }
+
+    /**
+     * How many items the filters leave. When they apply to the page's own list,
+     * that list has counted already, and knows what else narrows it: its
+     * category, its search, what the shop hides.
+     *
+     * @param array<string, mixed> $state
+     */
+    private function matches( array $state ): ?int {
+        $own = self::own_list();
+        if ( $own !== null ) {
+            return (int) $own->found_posts;
+        }
+        $ids = $this->resolver->resolve_ids( $state );
+        return $ids === null ? null : count( $ids );
+    }
+
+    /** The page's own list, such as the shop, if the filters apply to it. */
+    private static function own_list(): ?\WP_Query {
+        global $wp_query;
+        return $wp_query instanceof \WP_Query && ! empty( $wp_query->get( 'hof_applied_state' ) ) ? $wp_query : null;
+    }
+
+    /**
+     * What the filtered list holds: the one post type it shows, if it is only
+     * one, and whether it would show all of that type without the filters. A
+     * category page wouldn't, so "3 of 12" would compare with the wrong list.
+     *
+     * @param array<string, mixed> $state
+     * @return array{type: string, whole: bool}
+     */
+    private function listed( array $state ): array {
+        $own = self::own_list();
+        if ( $own !== null ) {
+            $types = QueryHook::listed_post_types( $own );
+            $whole = ( $own->is_post_type_archive() || $own->is_home() ) && ! $own->is_search() && ! $own->is_tax();
+        } else {
+            $types = PageLists::types();
+            foreach ( $types === [] ? $this->configured_facets() : [] as $facet ) {
+                if ( isset( $state[ $facet['name'] ?? '' ] ) ) {
+                    $types = array_merge( $types, Indexer::facet_post_types( $facet ) );
+                }
+            }
+            $types = array_values( array_unique( $types ) );
+            $whole = $types !== [ 'product' ] || ! self::hides_out_of_stock(); // A block can list those all the same.
+        }
+        $type = count( $types ) === 1 ? (string) $types[0] : '';
+        return [ 'type' => $type, 'whole' => $whole && $type !== '' ];
     }
 
     /**
@@ -336,7 +403,7 @@ final class Renderer {
                                     <span class="hof-facet-name"><?php echo esc_html( $bucket['display'] ); ?></span>
                                 <?php endif; ?>
                                 <span class="hof-facet-count"
-                                      data-hof-count="<?php echo esc_attr( $value ); ?>"><?php echo esc_html( number_format_i18n( (int) $bucket['count'] ) ); ?></span>
+                                      data-hof-count="<?php echo esc_attr( $value ); ?>"><?php echo esc_html( $this->number( (int) $bucket['count'] ) ); ?></span>
                             </li>
                         <?php endforeach; ?>
                     </ul>
@@ -365,6 +432,11 @@ final class Renderer {
         $buckets         = ( $counts['type'] ?? '' ) === 'values' ? $counts['buckets'] : [];
         $selected        = isset( $selected_values[0] ) ? (string) $selected_values[0] : '';
 
+        // One radio button per name can be on, so the same facet in a sidebar
+        // and in a drawer needs two names.
+        $copy  = $this->radio_copies[ $name ] = ( $this->radio_copies[ $name ] ?? 0 ) + 1;
+        $group = "hof[{$name}]" . ( $copy > 1 ? "[{$copy}]" : '' );
+
         ob_start();
         ?>
         <div class="hof-facet hof-facet-radio"
@@ -379,7 +451,7 @@ final class Renderer {
                         <li class="hof-facet-option">
                             <label>
                                 <input type="radio"
-                                       name="hof[<?php echo esc_attr( $name ); ?>]"
+                                       name="<?php echo esc_attr( $group ); ?>"
                                        value=""
                                        <?php checked( $selected === '' ); ?>>
                                 <span class="hof-facet-name"><?php esc_html_e( 'Any', 'hooked-on-facets' ); ?></span>
@@ -392,7 +464,7 @@ final class Renderer {
                             <li class="hof-facet-option">
                                 <label>
                                     <input type="radio"
-                                           name="hof[<?php echo esc_attr( $name ); ?>]"
+                                           name="<?php echo esc_attr( $group ); ?>"
                                            value="<?php echo esc_attr( $value ); ?>"
                                            aria-label="<?php echo esc_attr( $bucket['display'] ); ?>"
                                            <?php checked( $is_active ); ?>>
@@ -404,7 +476,7 @@ final class Renderer {
                                     <span class="hof-facet-name"><?php echo esc_html( $bucket['display'] ); ?></span>
                                 <?php endif; ?>
                                 <span class="hof-facet-count"
-                                      data-hof-count="<?php echo esc_attr( $value ); ?>"><?php echo esc_html( number_format_i18n( (int) $bucket['count'] ) ); ?></span>
+                                      data-hof-count="<?php echo esc_attr( $value ); ?>"><?php echo esc_html( $this->number( (int) $bucket['count'] ) ); ?></span>
                             </li>
                         <?php endforeach; ?>
                     </ul>
@@ -447,6 +519,28 @@ final class Renderer {
         }
         usort( $missing, static fn( array $a, array $b ): int => strcmp( $a['display'], $b['display'] ) );
         return array_merge( $buckets, $missing );
+    }
+
+    /**
+     * What is chosen stays among the options, with a 0, when the other filters
+     * leave nothing of it. Otherwise it can't be taken back where it was picked.
+     *
+     * @param array<mixed>         $chosen
+     * @param array<string, mixed> $counts
+     * @return array<string, mixed>
+     */
+    private static function with_chosen( string $name, array $chosen, array $counts ): array {
+        if ( ( $counts['type'] ?? '' ) !== 'values' ) {
+            return $counts;
+        }
+        $chosen = array_filter( array_map( 'strval', array_filter( $chosen, 'is_scalar' ) ), 'strlen' );
+        $gone   = array_diff( $chosen, array_map( 'strval', array_column( $counts['buckets'], 'value' ) ) );
+        if ( $gone !== [] ) {
+            // The filter bar calls them the same.
+            $names             = ActiveFilters::names( $name, array_values( $gone ) ) + array_combine( $gone, $gone );
+            $counts['buckets'] = self::merge_empty_values( $counts['buckets'], $names );
+        }
+        return $counts;
     }
 
     /**
@@ -549,7 +643,7 @@ final class Renderer {
                                 <?php echo esc_html( $bucket['display'] ); ?>
                                 <?php if ( $show_count ) : ?>
                                     <span class="hof-btn__count"
-                                          data-hof-count="<?php echo esc_attr( $value ); ?>"><?php echo esc_html( number_format_i18n( $count ) ); ?></span>
+                                          data-hof-count="<?php echo esc_attr( $value ); ?>"><?php echo esc_html( $this->number( $count ) ); ?></span>
                                 <?php endif; ?>
                             </button>
                         <?php endforeach; ?>
@@ -609,7 +703,7 @@ final class Renderer {
                     ?>
                         <option value="<?php echo esc_attr( $value ); ?>" <?php selected( $selected === $value ); ?>>
                             <?php echo esc_html( $bucket['display'] ); ?>
-                            <?php echo ' (' . esc_html( number_format_i18n( (int) $bucket['count'] ) ) . ')'; ?>
+                            <?php echo $this->numbers ? ' (' . esc_html( $this->number( (int) $bucket['count'] ) ) . ')' : ''; ?>
                         </option>
                     <?php endforeach; ?>
                 </select>
@@ -684,11 +778,11 @@ final class Renderer {
     }
 
     /**
-     * Hierarchy — taxonomy parent/child view. Top-level terms render as
-     * collapsible <details> sections; child terms render as a nested checkbox
-     * list inside. Each row is a real filter — selecting a parent filters on
-     * just the parent's slug, not all of its children. Children are queryable
-     * independently.
+     * Hierarchy: taxonomy parent/child view. Terms with children render as
+     * collapsible <details> sections, children as a nested checkbox list
+     * inside. Every row is a real filter. A parent matches and counts
+     * everything filed below it, because the indexer writes a hierarchy
+     * facet's ancestors too.
      *
      * Falls back to render_checkbox for non-taxonomy sources (since meta /
      * field sources don't carry a parent/child relationship).
@@ -742,7 +836,21 @@ final class Renderer {
             }
         }
 
-        $render_row = function ( string $slug, int $depth ) use ( &$render_row, $by_slug, $children, $selected_lookup, $name, $facet ): string {
+        // A branch opens when it holds a selection at any level, so a chosen
+        // child is never hidden inside a closed parent.
+        $holds_selection = static function ( string $slug ) use ( &$holds_selection, $children, $selected_lookup ): bool {
+            if ( isset( $selected_lookup[ $slug ] ) ) {
+                return true;
+            }
+            foreach ( $children[ $slug ] ?? [] as $child_slug ) {
+                if ( $holds_selection( (string) $child_slug ) ) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        $render_row = function ( string $slug, int $depth ) use ( &$render_row, $holds_selection, $by_slug, $children, $selected_lookup, $name, $facet ): string {
             $b       = $by_slug[ $slug ];
             $value   = (string) $b['value'];
             $display = (string) $b['display'];
@@ -753,7 +861,7 @@ final class Renderer {
             ob_start();
             if ( ! empty( $kids ) ) : ?>
                 <li class="hof-hierarchy-row hof-hierarchy-has-children" data-hof-depth="<?php echo esc_attr( (string) $depth ); ?>">
-                    <details<?php echo $checked ? ' open' : ''; ?>>
+                    <details<?php echo $holds_selection( $slug ) ? ' open' : ''; ?>>
                         <summary>
                             <label class="hof-hierarchy-label">
                                 <input type="checkbox"
@@ -768,7 +876,7 @@ final class Renderer {
                             <?php else : ?>
                                 <span class="hof-facet-name"><?php echo esc_html( $display ); ?></span>
                             <?php endif; ?>
-                            <span class="hof-facet-count" data-hof-count="<?php echo esc_attr( $value ); ?>"><?php echo esc_html( number_format_i18n( $count ) ); ?></span>
+                            <span class="hof-facet-count" data-hof-count="<?php echo esc_attr( $value ); ?>"><?php echo esc_html( $this->number( $count ) ); ?></span>
                         </summary>
                         <ul class="hof-hierarchy-children">
                             <?php foreach ( $kids as $child_slug ) {
@@ -792,7 +900,7 @@ final class Renderer {
                     <?php else : ?>
                         <span class="hof-facet-name"><?php echo esc_html( $display ); ?></span>
                     <?php endif; ?>
-                    <span class="hof-facet-count" data-hof-count="<?php echo esc_attr( $value ); ?>"><?php echo esc_html( number_format_i18n( $count ) ); ?></span>
+                    <span class="hof-facet-count" data-hof-count="<?php echo esc_attr( $value ); ?>"><?php echo esc_html( $this->number( $count ) ); ?></span>
                 </li>
             <?php endif;
             return (string) ob_get_clean();
@@ -865,6 +973,7 @@ final class Renderer {
             <div class="hof-facet-range-inputs">
                 <input type="date"
                        data-hof-input="min"
+                       aria-label="<?php echo esc_attr( sprintf( /* translators: %s: facet label */ __( '%s, from', 'hooked-on-facets' ), $label ) ); ?>"
                        data-hof-date
                        name="hof[<?php echo esc_attr( $name ); ?>][min]"
                        value="<?php echo esc_attr( $value_min_iso ); ?>"
@@ -873,6 +982,7 @@ final class Renderer {
                 <span class="hof-facet-range-sep">→</span>
                 <input type="date"
                        data-hof-input="max"
+                       aria-label="<?php echo esc_attr( sprintf( /* translators: %s: facet label */ __( '%s, to', 'hooked-on-facets' ), $label ) ); ?>"
                        data-hof-date
                        name="hof[<?php echo esc_attr( $name ); ?>][max]"
                        value="<?php echo esc_attr( $value_max_iso ); ?>"
@@ -916,7 +1026,9 @@ final class Renderer {
             <span class="hof-facet-label"><?php echo esc_html( $label ); ?></span>
             <div class="hof-facet-range-inputs">
                 <input type="number"
+                       step="any"
                        data-hof-input="min"
+                       aria-label="<?php echo esc_attr( sprintf( /* translators: %s: facet label */ __( '%s, minimum', 'hooked-on-facets' ), $label ) ); ?>"
                        name="hof[<?php echo esc_attr( $name ); ?>][min]"
                        value="<?php echo esc_attr( $value_min ); ?>"
                        <?php if ( $bound_min !== null ) printf( 'min="%s"', esc_attr( (string) $bound_min ) ); ?>
@@ -925,7 +1037,9 @@ final class Renderer {
                        inputmode="decimal">
                 <span class="hof-facet-range-sep">–</span>
                 <input type="number"
+                       step="any"
                        data-hof-input="max"
+                       aria-label="<?php echo esc_attr( sprintf( /* translators: %s: facet label */ __( '%s, maximum', 'hooked-on-facets' ), $label ) ); ?>"
                        name="hof[<?php echo esc_attr( $name ); ?>][max]"
                        value="<?php echo esc_attr( $value_max ); ?>"
                        <?php if ( $bound_min !== null ) printf( 'min="%s"', esc_attr( (string) $bound_min ) ); ?>
@@ -979,7 +1093,9 @@ final class Renderer {
             ?>
             <div class="hof-facet hof-facet-swatch"
                  data-hof-facet="<?php echo esc_attr( $name ); ?>"
-                 data-hof-display="swatch">
+                 data-hof-display="swatch"
+                 role="group"
+                 aria-label="<?php echo esc_attr( $label ); ?>">
                 <span class="hof-facet-label"><?php echo esc_html( $label ); ?></span>
                 <p class="hof-facet-empty"><?php esc_html_e( 'No options available.', 'hooked-on-facets' ); ?></p>
             </div>
@@ -1009,9 +1125,10 @@ final class Renderer {
             update_termmeta_cache( $term_ids );
         }
 
-        // Weight bounds from sqrt(count) so the long tail doesn't dominate.
-        $counts_list = array_map( static fn( $b ) => max( 0, (int) $b['count'] ), $buckets );
-        $sqrt_min    = sqrt( max( 0, min( $counts_list ) ) );
+        // Weight bounds from sqrt(count) so the long tail doesn't dominate. A
+        // chosen color with a 0 is the smallest, and changes no other.
+        $counts_list = array_filter( array_map( static fn( $b ) => (int) $b['count'], $buckets ) ) ?: [ 0 ];
+        $sqrt_min    = sqrt( min( $counts_list ) );
         $sqrt_max    = sqrt( max( $counts_list ) );
         $sqrt_range  = $sqrt_max - $sqrt_min;
 
@@ -1019,19 +1136,23 @@ final class Renderer {
         ?>
         <div class="hof-facet hof-facet-swatch"
              data-hof-facet="<?php echo esc_attr( $name ); ?>"
-             data-hof-display="swatch">
+             data-hof-display="swatch"
+             role="group"
+             aria-label="<?php echo esc_attr( $label ); ?>">
             <span class="hof-facet-label"><?php echo esc_html( $label ); ?></span>
             <ul class="hof-facet-swatches">
                 <?php foreach ( $buckets as $bucket ) :
                     $value    = (string) $bucket['value'];
                     $count    = (int) $bucket['count'];
                     $checked  = isset( $selected_lookup[ $value ] );
-                    $weight   = $sqrt_range > 0
-                        ? ( sqrt( $count ) - $sqrt_min ) / $sqrt_range
-                        : 1.0;
+                    $weight   = match ( true ) {
+                        $count === 0    => 0.0,
+                        $sqrt_range > 0 => ( sqrt( $count ) - $sqrt_min ) / $sqrt_range,
+                        default         => 1.0,
+                    };
                     $term     = $by_slug[ $value ] ?? null;
                     $image_id = $term ? (int) get_term_meta( $term->term_id, SwatchTermFields::META_IMAGE, true ) : 0;
-                    $color    = $term ? (string) get_term_meta( $term->term_id, SwatchTermFields::META_COLOR, true ) : '';
+                    $color    = $term ? CssValue::color( (string) get_term_meta( $term->term_id, SwatchTermFields::META_COLOR, true ) ) : ''; // 2.0.0 stored any word.
                     $img_url  = $image_id > 0 ? wp_get_attachment_image_url( $image_id, 'thumbnail' ) : '';
                     $style    = sprintf( '--hof-swatch-weight: %.4f;', $weight );
                     if ( $img_url ) {
@@ -1048,16 +1169,16 @@ final class Renderer {
                         : mb_strtoupper( mb_substr( (string) $bucket['display'], 0, 1 ) );
                 ?>
                     <?php
-                    $count_fmt = number_format_i18n( $count );
+                    $count_fmt = $this->number( $count );
                     // Tooltip surfaces full term name + count on hover/focus.
                     // Crucial for the long-tail end of the deck where the
                     // visible label below the tile truncates and the tile
                     // itself shrinks toward --hof-swatch-min.
-                    $tooltip = sprintf( '%s · %s', $bucket['display'], $count_fmt );
+                    $tooltip = $this->numbers ? sprintf( '%s · %s', $bucket['display'], $count_fmt ) : $bucket['display'];
                     // Aria-label routes the same context to screen readers;
                     // the visible <span class="hof-facet-swatch-name"> stays
                     // as the primary readable label, this just adds count.
-                    $aria_label = sprintf(
+                    $aria_label = ! $this->numbers ? $bucket['display'] : sprintf(
                         /* translators: 1: facet value display name, 2: matching-product count */
                         _n( '%1$s, %2$s item', '%1$s, %2$s items', $count, 'hooked-on-facets' ),
                         $bucket['display'],
@@ -1090,7 +1211,7 @@ final class Renderer {
                                 <span class="hof-facet-swatch-name"><?php echo esc_html( $bucket['display'] ); ?></span>
                             <?php endif; ?>
                             <span class="hof-facet-count"
-                                  data-hof-count="<?php echo esc_attr( $value ); ?>"><?php echo esc_html( number_format_i18n( $count ) ); ?></span>
+                                  data-hof-count="<?php echo esc_attr( $value ); ?>"><?php echo esc_html( $this->number( $count ) ); ?></span>
                         </span>
                     </li>
                 <?php endforeach; ?>
@@ -1161,21 +1282,24 @@ final class Renderer {
         $show_first_last = ! isset( $settings['show_first_last'] ) || (bool) $settings['show_first_last'];
         $show_prev_next  = ! isset( $settings['show_prev_next'] )  || (bool) $settings['show_prev_next'];
 
-        // Total matched count — try HOF resolver first (it's the source of
-        // truth when filters are active); fall back to the main query's
-        // found_posts when no filters are applied.
-        $total = $this->total_results_for_pagination();
-        if ( $total <= $per_page ) {
-            return ''; // No pagination needed (or one page, or no results).
+        $list        = $this->turned_list();
+        $total_pages = $list['pages'] ?? $this->page_count( $per_page );
+        if ( $total_pages < 2 ) {
+            // There but hidden, so that page numbers have a place to appear
+            // when a filter is taken off, and to go from when one is picked.
+            return sprintf(
+                '<nav class="hof-facet hof-facet-pagination" data-hof-facet="%s" data-hof-display="pagination" aria-label="%s" hidden></nav>',
+                esc_attr( $facet['name'] ),
+                esc_attr__( 'Results pagination', 'hooked-on-facets' )
+            );
         }
 
-        $total_pages = (int) ceil( $total / $per_page );
-        $current     = max( 1, (int) get_query_var( 'paged' ) );
-        if ( $current === 1 && ! get_query_var( 'paged' ) ) {
-            // get_query_var('paged') is 0 on page 1 of archives — normalize.
-            $current = max( 1, (int) get_query_var( 'page' ) ?: 1 );
-        }
+        // Page 1 is 0 there. A page as the homepage has its number in "page".
+        $current = $list === null
+            ? ( (int) get_query_var( 'paged' ) ?: (int) get_query_var( 'page' ) )
+            : (int) ( $_GET[ $list['param'] ] ?? 1 ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput -- Cast to a number.
         $current = max( 1, min( $total_pages, $current ) );
+        $url     = fn( int $page ): string => $this->pagination_url( $page, $list['param'] ?? null );
 
         $pages = $this->pagination_page_list( $current, $total_pages, $neighbors );
 
@@ -1191,14 +1315,14 @@ final class Renderer {
                 <?php if ( $show_first_last && $current > 2 ) : ?>
                     <li><a class="hof-pagination-btn hof-pagination-first"
                            data-hof-page="1"
-                           href="<?php echo esc_url( $this->pagination_url( 1 ) ); ?>"
+                           href="<?php echo esc_url( $url( 1 ) ); ?>"
                            aria-label="<?php esc_attr_e( 'First page', 'hooked-on-facets' ); ?>">«</a></li>
                 <?php endif; ?>
 
                 <?php if ( $show_prev_next && $current > 1 ) : ?>
                     <li><a class="hof-pagination-btn hof-pagination-prev"
                            data-hof-page="<?php echo (int) ( $current - 1 ); ?>"
-                           href="<?php echo esc_url( $this->pagination_url( $current - 1 ) ); ?>"
+                           href="<?php echo esc_url( $url( $current - 1 ) ); ?>"
                            aria-label="<?php esc_attr_e( 'Previous page', 'hooked-on-facets' ); ?>">‹</a></li>
                 <?php endif; ?>
 
@@ -1213,7 +1337,7 @@ final class Renderer {
                             <?php else : ?>
                                 <a class="hof-pagination-btn hof-pagination-num"
                                    data-hof-page="<?php echo (int) $page; ?>"
-                                   href="<?php echo esc_url( $this->pagination_url( (int) $page ) ); ?>"
+                                   href="<?php echo esc_url( $url( (int) $page ) ); ?>"
                                    aria-label="<?php echo esc_attr( sprintf( /* translators: %d: page number */ __( 'Page %d', 'hooked-on-facets' ), (int) $page ) ); ?>"><?php echo (int) $page; ?></a>
                             <?php endif; ?>
                         </li>
@@ -1223,14 +1347,14 @@ final class Renderer {
                 <?php if ( $show_prev_next && $current < $total_pages ) : ?>
                     <li><a class="hof-pagination-btn hof-pagination-next"
                            data-hof-page="<?php echo (int) ( $current + 1 ); ?>"
-                           href="<?php echo esc_url( $this->pagination_url( $current + 1 ) ); ?>"
+                           href="<?php echo esc_url( $url( $current + 1 ) ); ?>"
                            aria-label="<?php esc_attr_e( 'Next page', 'hooked-on-facets' ); ?>">›</a></li>
                 <?php endif; ?>
 
                 <?php if ( $show_first_last && $current < $total_pages - 1 ) : ?>
                     <li><a class="hof-pagination-btn hof-pagination-last"
                            data-hof-page="<?php echo (int) $total_pages; ?>"
-                           href="<?php echo esc_url( $this->pagination_url( $total_pages ) ); ?>"
+                           href="<?php echo esc_url( $url( $total_pages ) ); ?>"
                            aria-label="<?php esc_attr_e( 'Last page', 'hooked-on-facets' ); ?>">»</a></li>
                 <?php endif; ?>
             </ol>
@@ -1267,30 +1391,69 @@ final class Renderer {
     /**
      * URL for page N, preserving every other current query arg (including
      * ?hof[*] filters). Uses WP's permalink-aware get_pagenum_link so the
-     * resulting URL respects /shop/page/2/ vs ?paged=2 style.
+     * resulting URL respects /shop/page/2/ vs ?paged=2 style, or the parameter
+     * of a list that has one.
      */
-    private function pagination_url( int $page ): string {
-        return (string) get_pagenum_link( $page );
+    private function pagination_url( int $page, ?string $param ): string {
+        return PageAddress::without_cart( (string) ( $param === null ? get_pagenum_link( $page, false ) : add_query_arg( $param, $page > 1 ? $page : false ) ) );
     }
 
-    private function total_results_for_pagination(): int {
-        // Active HOF filters: use resolver — it's the source of truth.
-        $state = Resolver::parse_request_filters();
-        if ( ! empty( $state ) ) {
-            $ids = $this->resolver->resolve_ids( $state );
-            if ( is_array( $ids ) ) {
-                return count( $ids );
-            }
-        }
-
-        // No filters: fall back to the global query's found_posts. May not
-        // be set in every render context (sidebar widgets that render before
-        // the loop) — return 0 in that case, which suppresses the nav.
+    /**
+     * The list that the page numbers turn, when it isn't the page's own: one
+     * that shows what the facets on the page are about. Null for the shop and
+     * its like, and while no such list is drawn.
+     *
+     * @return array{param: string, pages: int}|null
+     */
+    private function turned_list(): ?array {
         global $wp_query;
-        if ( $wp_query instanceof \WP_Query ) {
-            return (int) $wp_query->found_posts;
+        $types = array_merge( [], ...array_values( array_map( [ Indexer::class, 'facet_post_types' ], $this->drawn ) ) );
+        $own   = self::page_is_list() ? QueryHook::listed_post_types( $wp_query ) : [];
+        return $own !== [] && ( $types === [] || array_intersect( $own, $types ) !== [] ) ? null : PageLists::paged( $types );
+    }
+
+    /** Whether the page is a list itself, such as the shop, a search or the blog. */
+    private static function page_is_list(): bool {
+        global $wp_query;
+        return $wp_query instanceof \WP_Query && ( $wp_query->is_archive() || $wp_query->is_search() || $wp_query->is_home() );
+    }
+
+    /**
+     * A place for the page numbers that stand above their list in a page: how
+     * many there are is known once it is drawn. Null when they need not wait.
+     */
+    private function pages_later( string $name ): ?string {
+        if ( self::page_is_list() || ! doing_filter( 'the_content' ) || $this->turned_list() !== null ) {
+            return null;
         }
-        return 0;
+        add_filter( 'the_content', [ $this, 'fill_in_pages' ], PHP_INT_MAX );
+        return sprintf( self::PAGES_LATER, $name );
+    }
+
+    /** The page numbers, once the page with their list has been drawn. */
+    public function fill_in_pages( string $content ): string {
+        return (string) preg_replace_callback(
+            '/' . sprintf( self::PAGES_LATER, '(.+?)' ) . '/',
+            fn( array $m ): string => isset( $this->drawn[ $m[1] ] ) ? self::with_facet_class( $this->render_pagination( $this->drawn[ $m[1] ] ), $m[1] ) : '',
+            $content
+        );
+    }
+
+    /**
+     * How many pages the results take. The page's own list has worked that out,
+     * and with its own page size: WooCommerce shows 16 products where WordPress
+     * would show 10 posts. A list made in a page builder or by the site's own
+     * code shows $per_page.
+     */
+    private function page_count( int $per_page ): int {
+        global $wp_query;
+        if ( self::page_is_list() ) {
+            return (int) $wp_query->max_num_pages;
+        }
+        $state   = Resolver::parse_request_filters();
+        $matches = $state === [] ? null : PageLists::found() ?? $this->matches( $state );
+        $matches = $matches ?? ( $wp_query instanceof \WP_Query ? (int) $wp_query->found_posts : 0 );
+        return (int) ceil( $matches / $per_page );
     }
 
     // ── Internals ───────────────────────────────────────────────────────────
@@ -1380,9 +1543,66 @@ final class Renderer {
      */
     private function counts_for( string $name ): array {
         if ( $this->resolve_cache === null ) {
-            $state               = Resolver::parse_request_filters();
-            $this->resolve_cache = $this->resolver->resolve( $state );
+            global $wp_query;
+            $is_search           = $wp_query instanceof \WP_Query && $wp_query->is_search() && trim( (string) $wp_query->get( 's' ) ) !== '';
+            $found               = $is_search ? SearchMatches::of( $wp_query ) : null;
+            $this->numbers       = ! $is_search || $found !== null;
+            $this->resolve_cache = $this->resolver->resolve( Resolver::parse_request_filters(), $this->page_terms(), self::unlisted_terms(), $found );
         }
         return $this->resolve_cache['counts'][ $name ] ?? [];
+    }
+
+    /** The number next to an option. Empty when nobody knows it; the script needs its place all the same. */
+    private function number( int $count ): string {
+        return $this->numbers ? (string) number_format_i18n( $count ) : '';
+    }
+
+    /**
+     * On a category, tag, brand or attribute page the options and their numbers
+     * are for what that page lists, so none of them leads to an empty page.
+     *
+     * @return int[] term_taxonomy IDs of the page's term and those below it.
+     */
+    private function page_terms(): array {
+        global $wp_query;
+        if ( ! $wp_query instanceof \WP_Query || ! ( $wp_query->is_tax() || $wp_query->is_category() || $wp_query->is_tag() ) ) {
+            return [];
+        }
+        $term = $wp_query->get_queried_object();
+        if ( ! $term instanceof \WP_Term ) {
+            return [];
+        }
+        $below = get_terms( [ 'taxonomy' => $term->taxonomy, 'child_of' => $term->term_id, 'hide_empty' => false, 'fields' => 'tt_ids' ] );
+        return array_map( 'intval', array_merge( [ $term->term_taxonomy_id ], is_array( $below ) ? $below : [] ) );
+    }
+
+    /**
+     * A shop can show a product in search results only, or in the shop only, and
+     * hide what is out of stock. Counting those would promise more than the list
+     * on this page has.
+     *
+     * @return int[] term_taxonomy IDs of what WooCommerce leaves out on this page.
+     */
+    private static function unlisted_terms(): array {
+        global $wp_query;
+        if ( ! $wp_query instanceof \WP_Query || ! function_exists( 'wc_get_product_visibility_term_ids' ) ) {
+            return [];
+        }
+        // An ordinary page isn't a list itself, but can have one of products.
+        $is_list = $wp_query->is_archive() || $wp_query->is_search() || $wp_query->is_home();
+        if ( $is_list && ! in_array( 'product', QueryHook::listed_post_types( $wp_query ), true ) ) {
+            return [];
+        }
+        $hidden = [ $wp_query->is_search() ? 'exclude-from-search' : 'exclude-from-catalog' ];
+        if ( self::hides_out_of_stock() && ( $wp_query->is_archive() || ! $wp_query->is_search() ) ) {
+            $hidden[] = 'outofstock'; // A search in the whole site shows those.
+        }
+        $terms = wc_get_product_visibility_term_ids();
+        return array_values( array_filter( array_map( static fn( string $name ): int => (int) ( $terms[ $name ] ?? 0 ), $hidden ) ) );
+    }
+
+    /** A setting of WooCommerce, for the shop, its categories and the shortcodes. */
+    private static function hides_out_of_stock(): bool {
+        return get_option( 'woocommerce_hide_out_of_stock_items' ) === 'yes';
     }
 }

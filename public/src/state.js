@@ -67,22 +67,42 @@ export class Store {
     }
 }
 
+// The page number of a list: WordPress's own, a Query Loop's, a shortcode's, an Elementor widget's.
+const PAGE_PARAM = /^(paged|product-page|query-page|query-\d+-page|e-page-\w+)$/;
+
+// What makes WooCommerce put a product into the cart, each time an address with it is asked for.
+const CART_PARAM = /^(add-to-cart|quantity|variation_id)(\[|$)|^attribute_/;
+
+/**
+ * The same address, for a page that puts nothing into the cart. Without
+ * add-to-cart the others only choose a variation, as in the links of the cart.
+ */
+export function withoutCart(address) {
+    const url = new URL(address);
+    if (!url.searchParams.has('add-to-cart')) return url.href;
+    for (const key of [...url.searchParams.keys()]) {
+        if (CART_PARAM.test(key)) url.searchParams.delete(key);
+    }
+    return url.href;
+}
+
 /**
  * Build a URL for the given state. In pretty mode, discrete facet values go
  * into the /filter/ path (canonical order: configured facet order, values
- * sorted by slug); everything else — ranges, search, reserved keys, facets
- * without a path mapping — stays on the ?hof[*] tail. Non-hof params are
- * preserved either way. Any /page/N/ segment is dropped: changing filters
- * returns to page 1.
+ * sorted by slug); everything else (ranges, search, reserved keys, facets
+ * without a path mapping) stays on the ?hof[*] tail. Non-hof params are
+ * preserved either way, except what changes the cart. Page numbers are
+ * dropped, from the path and from the query: changing filters returns to page 1.
  */
 export function buildUrl(state, base = window.location.href) {
-    const url = new URL(base);
+    const url = new URL(withoutCart(base));
 
     for (const key of [...url.searchParams.keys()]) {
-        if (key.startsWith('hof[') || key === 'hof') {
+        if (key.startsWith('hof[') || key === 'hof' || PAGE_PARAM.test(key)) {
             url.searchParams.delete(key);
         }
     }
+    url.pathname = firstPage(url.pathname);
 
     const pretty = window.hofPublic?.prettyUrls;
     if (pretty && pretty.base && pretty.basePath) {
@@ -96,6 +116,12 @@ export function buildUrl(state, base = window.location.href) {
 
     appendHofParams(url, Object.entries(state));
     return url;
+}
+
+/** A path without the /page/2/ at its end. A translation can have another word for it. */
+function firstPage(path) {
+    const word = encodeURI(window.hofPublic?.pageBase ?? 'page').toLowerCase();
+    return path.replace(/\/([^/]+)\/\d+(\/?)$/, (end, base, slash) => (base.toLowerCase() === word ? slash : end));
 }
 
 /**
@@ -141,7 +167,7 @@ function encodePretty(state, pretty) {
         }
         slugs.sort();
         for (const slug of slugs) {
-            segments.push(encodeURIComponent(name), encodeURIComponent(slug));
+            segments.push(encodeURIComponent(name), encodeURIComponent(readableSlug(slug)));
         }
     }
 
@@ -214,10 +240,11 @@ function parseHofParams(url) {
     const out = {};
     const groups = {};
 
-    for (const [key, value] of url.searchParams.entries()) {
+    for (const [key, text] of url.searchParams.entries()) {
         const match = key.match(/^hof\[([^\]]+)\](?:\[([^\]]*)\])?$/);
         if (!match) continue;
         const [, name, sub] = match;
+        const value = asStored(name, text);
 
         if (sub === undefined) {
             // hof[brand]=acme — scalar
@@ -259,13 +286,12 @@ function parseHofParams(url) {
 function parsePrettyPath(url, pretty) {
     if (!pretty || !pretty.base) return {};
     const marker = `/${pretty.base}/`;
-    const idx = url.pathname.indexOf(marker);
+    const path = firstPage(url.pathname);
+    // A base in another script is encoded, and browsers do that in capitals.
+    const idx = path.toLowerCase().indexOf(marker.toLowerCase());
     if (idx === -1) return {};
 
-    const inner = url.pathname
-        .slice(idx + marker.length)
-        .replace(/\/page\/\d+\/?$/, '')
-        .replace(/\/$/, '');
+    const inner = path.slice(idx + marker.length).replace(/\/$/, '');
     if (!inner) return {};
 
     const reverse = {};
@@ -281,10 +307,43 @@ function parsePrettyPath(url, pretty) {
         const name = parts[i];
         const slug = parts[i + 1];
         if (!pretty.facets?.includes(name)) continue;
-        const value = reverse[name] ? reverse[name][slug] : slug;
+        const value = reverse[name] ? reverse[name][slug] ?? reverse[name][storedSlug(slug)] : slug;
         if (value == null) continue;
         if (!Array.isArray(out[name])) out[name] = [];
         out[name].push(value);
     }
     return out;
+}
+
+// ── Names in other scripts ─────────────────────────────────────────────────
+//
+// WordPress stores the slug of 日本 as "%e6%97%a5%e6%9c%ac", and so does the
+// shop. In an address people read and type the letters. The first two functions
+// are those of src/Routing/Slug.php, which builds the same addresses.
+
+/** The way WordPress stores it. A text without such letters stays as it is. */
+function storedSlug(slug) {
+    return /[\u0080-\uffff]/.test(slug)
+        ? slug.toLowerCase().replace(/[\u0080-\uffff]+/g, (letters) => encodeURIComponent(letters).toLowerCase())
+        : slug;
+}
+
+/** The way people read it, unless that would not lead back to the same slug. */
+function readableSlug(slug) {
+    try {
+        const text = decodeURIComponent(slug);
+        return storedSlug(text) === slug ? text : slug;
+    } catch {
+        return slug; // Cut off in the middle of a letter.
+    }
+}
+
+/**
+ * A value from behind ?hof, as the shop stores it: 191 characters at most. Only
+ * the address the page was opened with can have the letters, and the server, which
+ * knows what is a slug and what is a text, has read that one too.
+ */
+function asStored(name, value) {
+    const slug = storedSlug(value).slice(0, 191);
+    return [window.hofPublic?.state?.[name]].flat().includes(slug) ? slug : value;
 }

@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
-import { IconAlertTriangle, IconCheck, IconKey } from '@tabler/icons-react';
+import { useEffect, useRef, useState } from 'react';
+import { IconAlertTriangle, IconCheck } from '@tabler/icons-react';
 import { activateLicense, deactivateLicense, getLicense } from '../api.js';
+import Notice from './ui/Notice.jsx';
+import ViewHeader from './ui/ViewHeader.jsx';
 
 // Pro 1.4+ licenses through Creem: the admin enters the key from their
 // receipt here and Pro activates it through the Shepdesign license server.
@@ -10,33 +12,15 @@ const formatDate = (iso) => {
     const d = new Date(`${iso}T00:00:00`);
     return Number.isNaN(d.getTime())
         ? iso
-        : d.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+        : d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
 };
-
-function Shell({ sub, children }) {
-    return (
-        <div className="hof-ai-settings" id="license">
-            <header className="hof-ai-settings-header">
-                <span className="hof-ai-settings-icon"><IconKey size={20} stroke={1.75} /></span>
-                <div>
-                    <h2 className="hof-ai-settings-title">License</h2>
-                    <p className="hof-ai-settings-sub">{sub}</p>
-                </div>
-            </header>
-            <section className="hof-ai-settings-section">
-                <h3 className="hof-ai-settings-section-title">Current status</h3>
-                {children}
-            </section>
-        </div>
-    );
-}
 
 function StatusRow({ status, tone, label, meta, detail }) {
     const StatusIcon = tone === 'ok' ? IconCheck : IconAlertTriangle;
     return (
         <div className={`hof-ai-settings-row hof-ai-settings-row--${tone}`} data-status={status}>
             <span className="hof-ai-settings-row-icon">
-                <StatusIcon size={16} stroke={2} aria-hidden="true" />
+                <StatusIcon size={16} stroke={1.75} aria-hidden="true" />
             </span>
             <div>
                 <p className="hof-ai-settings-row-line"><strong>{label}</strong></p>
@@ -60,11 +44,18 @@ const CREEM_STATUS = {
 
 const CREEM_DETAIL = {
     active:        'Pro is licensed on this site. Updates arrive on the WordPress Updates screen.',
-    expired:       'Your license has expired. Pro keeps working, but updates stop until you renew. After renewing, click Check again.',
+    expired:       'Your license has expired. Pro keeps working, but updates stop until you renew. After renewing, press Check again.',
     disabled:      'This license has been disabled. Contact support if you think that\'s a mistake.',
     invalid:       'The saved key isn\'t valid for Hooked on Facets Pro. Enter the key from your receipt email.',
     not_activated: 'Enter the license key from your receipt email to get automatic updates for Pro.',
     unconfigured:  'This build has no license server set, so Pro runs without license checks or automatic updates.',
+};
+
+// What each button tries, for the notice when it fails.
+const TRIED = {
+    activate:   'activate the license',
+    refresh:    'check the license',
+    deactivate: 'deactivate the license',
 };
 
 function creemMeta(state, status) {
@@ -76,35 +67,42 @@ function creemMeta(state, status) {
     return parts.join(' · ') || null;
 }
 
-function CreemLicense({ initial }) {
+// `onDone` runs after a change that takes the pressed button away with it.
+function CreemLicense({ initial, onDone }) {
     const [state, setState] = useState(initial);
     const [keyInput, setKeyInput] = useState('');
-    const [busy, setBusy] = useState('');
-    const [error, setError] = useState('');
-    const [success, setSuccess] = useState('');
+    const [busy, setBusy] = useState(''); // which button is at work, or ''
+    const [note, setNote] = useState(null); // { type, text }
 
     const status = CREEM_STATUS[state.status] ? state.status : 'unconfigured';
     const present = CREEM_STATUS[status];
     const hasKey = Boolean(state.key_hint);
     const canEnterKey = status !== 'active' && status !== 'unconfigured';
+    const key = keyInput.trim();
 
-    const run = async (what, call, okMessage) => {
+    // One request at a time. Nothing gets disabled meanwhile: that would drop
+    // the keyboard focus.
+    const run = async (what, call, done) => {
+        if (busy) return;
+        const failed = (reason) => setNote({
+            type: 'error',
+            text: reason ? `Could not ${TRIED[what]}: ${reason}` : 'That didn\'t work. Try again.',
+        });
         setBusy(what);
-        setError('');
-        setSuccess('');
+        setNote(null);
         try {
             const res = await call();
-            if (res && typeof res.status === 'string') {
-                setState(res);
+            if (typeof res.status === 'string') setState(res);
+            // Pro answers a refusal with `ok: false`, WordPress with only an HTTP status.
+            if (res.ok === false || res.httpStatus) {
+                failed(res.message);
+                return;
             }
-            if (res?.ok === false) {
-                setError(res.message || 'That didn\'t work. Try again.');
-            } else if (okMessage) {
-                setSuccess(okMessage);
-                setKeyInput('');
-            }
-        } catch {
-            setError('Couldn\'t reach your site. Check your connection and try again.');
+            setNote({ type: 'success', text: done });
+            setKeyInput('');
+            if (what !== 'refresh') onDone();
+        } catch (e) {
+            failed(e.message);
         } finally {
             setBusy('');
         }
@@ -112,12 +110,16 @@ function CreemLicense({ initial }) {
 
     const activate = (e) => {
         e.preventDefault();
-        const key = keyInput.trim();
         if (key) run('activate', () => activateLicense(key), 'License activated.');
     };
 
+    const deactivate = () => {
+        if (busy || !window.confirm('Deactivate the license on this site? Pro keeps working, but gets no updates here until you activate it again.')) return;
+        run('deactivate', deactivateLicense, 'License deactivated on this site. Its slot is free for another site.');
+    };
+
     return (
-        <Shell sub="Hooked on Facets Pro is licensed with the key from your purchase receipt. Updates arrive through the normal WordPress Updates screen. Billing and renewals are handled from the link in your receipt email.">
+        <>
             <StatusRow
                 status={status}
                 tone={present.tone}
@@ -131,30 +133,23 @@ function CreemLicense({ initial }) {
                     <label className="hof-ai-settings-label" htmlFor="hof-license-key">
                         {hasKey ? 'Enter a different license key' : 'License key'}
                     </label>
-                    <div className="hof-ai-settings-input-wrap">
-                        <span className="hof-ai-settings-input-icon"><IconKey size={16} stroke={1.75} /></span>
-                        <input
-                            id="hof-license-key"
-                            type="text"
-                            autoComplete="off"
-                            spellCheck="false"
-                            className="hof-ai-settings-input"
-                            placeholder="XXXXX-XXXXX-XXXXX-XXXXX"
-                            value={keyInput}
-                            onChange={(e) => setKeyInput(e.target.value)}
-                            disabled={Boolean(busy)}
-                        />
-                    </div>
+                    <input
+                        id="hof-license-key"
+                        type="text"
+                        autoComplete="off"
+                        spellCheck="false"
+                        className="hof-input"
+                        placeholder="XXXXX-XXXXX-XXXXX-XXXXX"
+                        value={keyInput}
+                        onChange={(e) => setKeyInput(e.target.value)}
+                        readOnly={Boolean(busy)}
+                    />
                     <div className="hof-ai-settings-actions">
-                        <button
-                            type="submit"
-                            className="hof-ai-settings-btn hof-ai-settings-btn--primary"
-                            disabled={Boolean(busy) || keyInput.trim() === ''}
-                        >
+                        <button type="submit" className="hof-btn hof-btn-primary" aria-disabled={Boolean(busy) || key === ''}>
                             {busy === 'activate' ? 'Activating…' : 'Activate'}
                         </button>
                         {state.urls?.buy && (
-                            <a className="hof-btn" href={state.urls.buy} target="_blank" rel="noreferrer">Buy a license</a>
+                            <a className="hof-btn" href={state.urls.buy} target="_blank" rel="noopener noreferrer">Buy a license</a>
                         )}
                     </div>
                 </form>
@@ -164,26 +159,25 @@ function CreemLicense({ initial }) {
                 <div className="hof-ai-settings-actions hof-license-manage">
                     <button
                         type="button"
-                        className="hof-ai-settings-btn hof-ai-settings-btn--ghost"
-                        disabled={Boolean(busy)}
+                        className="hof-btn"
+                        aria-disabled={Boolean(busy)}
                         onClick={() => run('refresh', () => getLicense(true), 'Checked with the license server.')}
                     >
                         {busy === 'refresh' ? 'Checking…' : 'Check again'}
                     </button>
                     <button
                         type="button"
-                        className="hof-ai-settings-btn hof-ai-settings-btn--ghost"
-                        disabled={Boolean(busy)}
-                        onClick={() => run('deactivate', deactivateLicense, 'License removed from this site. Its slot is free for another site.')}
+                        className="hof-btn hof-btn-danger"
+                        aria-disabled={Boolean(busy)}
+                        onClick={deactivate}
                     >
                         {busy === 'deactivate' ? 'Deactivating…' : 'Deactivate on this site'}
                     </button>
                 </div>
             )}
 
-            {error && <p className="hof-ai-settings-msg hof-ai-settings-msg--error" role="alert">{error}</p>}
-            {success && <p className="hof-ai-settings-msg hof-ai-settings-msg--ok" role="status">{success}</p>}
-        </Shell>
+            {note && <Notice type={note.type}>{note.text}</Notice>}
+        </>
     );
 }
 
@@ -193,15 +187,13 @@ function CreemLicense({ initial }) {
 // bundles. Their license can't be managed here; updating Pro fixes that.
 function OutdatedPro() {
     return (
-        <Shell sub="Hooked on Facets Pro's license on this site.">
-            <StatusRow
-                status="outdated_pro"
-                tone="warn"
-                label="Update Hooked on Facets Pro"
-                meta={null}
-                detail="This version of Pro uses an older licensing system. Update Pro to 1.4 or newer, then enter the license key from your receipt here."
-            />
-        </Shell>
+        <StatusRow
+            status="outdated_pro"
+            tone="warn"
+            label="Update Hooked on Facets Pro"
+            meta={null}
+            detail="This version of Pro uses an older licensing system. Update Pro to 1.4 or newer, then enter the license key from your receipt here."
+        />
     );
 }
 
@@ -209,32 +201,44 @@ function OutdatedPro() {
 
 export default function LicenseSettings() {
     const [state, setState] = useState(null);
-    const [error, setError] = useState('');
+    const [loadError, setLoadError] = useState('');
+    const root = useRef(null);
 
-    useEffect(() => {
-        let live = true;
-        getLicense()
-            .then((data) => { if (live) setState(data); })
-            .catch(() => { if (live) setError('Could not load the license state.'); });
-        return () => { live = false; };
-    }, []);
+    const load = () => {
+        setLoadError('');
+        getLicense().then(setState).catch((e) => setLoadError(e.message));
+    };
+    useEffect(load, []);
 
-    if (error) {
-        return (
-            <Shell sub="Hooked on Facets Pro's license on this site.">
-                <p className="hof-ai-settings-msg hof-ai-settings-msg--error" role="alert">{error}</p>
-            </Shell>
-        );
-    }
+    // For when the button that was pressed goes away: the screen takes the focus.
+    const focusScreen = () => root.current?.focus();
 
-    if (!state) {
-        return (
-            <div className="hof-ai-settings">
-                <h2 className="hof-ai-settings-title">License</h2>
-                <p className="hof-ai-settings-status">Loading…</p>
-            </div>
-        );
-    }
+    const retry = () => {
+        focusScreen();
+        load();
+    };
 
-    return state.provider === 'creem' ? <CreemLicense initial={state} /> : <OutdatedPro />;
+    return (
+        <div className="hof-ai-settings" id="license" ref={root} tabIndex={-1}>
+            <ViewHeader
+                title="License"
+                lede={'Pro gets its updates with the license key from your receipt email. They arrive on the WordPress '
+                    + 'Updates screen. The link in that email is where you change billing or renew.'}
+            />
+
+            {loadError && (
+                <Notice type="error" action={<button type="button" className="hof-btn hof-btn-sm" onClick={retry}>Try again</button>}>
+                    Could not load the license: {loadError}
+                </Notice>
+            )}
+            {!state && !loadError && <p className="hof-ai-settings-status">Loading…</p>}
+
+            {state && (
+                <section className="hof-ai-settings-section">
+                    <h3 className="hof-ai-settings-section-title">Current status</h3>
+                    {state.provider === 'creem' ? <CreemLicense initial={state} onDone={focusScreen} /> : <OutdatedPro />}
+                </section>
+            )}
+        </div>
+    );
 }

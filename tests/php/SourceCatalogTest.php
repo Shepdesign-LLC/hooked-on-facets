@@ -75,7 +75,10 @@ final class SourceCatalogTest extends TestCase {
         $this->wpdb( [ 'parent > 0' => 0, 'wp_termmeta' => 0 ] );
         $this->stubTaxonomies(
             [ 'pa_brand' => (object) [ 'public' => true, 'hierarchical' => false, 'labels' => (object) [ 'singular_name' => 'Brand' ] ] ],
-            [ (object) [ 'name' => 'Alder', 'count' => 5 ], (object) [ 'name' => 'Tundra', 'count' => 0 ] ]
+            [
+                (object) [ 'term_id' => 1, 'parent' => 0, 'name' => 'Alder', 'count' => 5 ],
+                (object) [ 'term_id' => 2, 'parent' => 0, 'name' => 'Tundra', 'count' => 0 ],
+            ]
         );
 
         $out = ( new SourceCatalog() )->for_post_type( 'product' );
@@ -99,6 +102,21 @@ final class SourceCatalogTest extends TestCase {
         self::assertTrue( $out[0]['nested'] );
         self::assertSame( 'taxonomy', $out[0]['group'] );
         self::assertSame( 'hierarchy', $out[0]['template']['display'] );
+    }
+
+    public function test_a_parent_with_products_only_in_its_children_is_not_empty(): void {
+        $this->wpdb( [ 'parent > 0' => 2, 'wp_termmeta' => 0 ] );
+        $this->stubTaxonomies(
+            [ 'product_cat' => (object) [ 'public' => true, 'hierarchical' => true, 'labels' => (object) [ 'singular_name' => 'Category' ] ] ],
+            [
+                (object) [ 'term_id' => 1, 'parent' => 0, 'name' => 'Outdoor', 'count' => 0 ],
+                (object) [ 'term_id' => 2, 'parent' => 1, 'name' => 'Boots', 'count' => 0 ],
+                (object) [ 'term_id' => 3, 'parent' => 2, 'name' => 'Winter boots', 'count' => 4 ],
+                (object) [ 'term_id' => 4, 'parent' => 1, 'name' => 'Tents', 'count' => 0 ],
+            ]
+        );
+
+        self::assertSame( [ 'Tents' ], ( new SourceCatalog() )->for_post_type( 'product' )[0]['empty_terms'] );
     }
 
     public function test_taxonomy_with_swatch_meta_is_visual(): void {
@@ -139,6 +157,19 @@ final class SourceCatalogTest extends TestCase {
         self::assertSame( 'options', $field['shape'] );
         self::assertSame( 3, $field['count'] );
         self::assertCount( 2, $out, 'The taxonomy-kind suggestion is skipped; title search is added.' );
+    }
+
+    public function test_an_integration_can_offer_a_switch_inside_a_hidden_taxonomy(): void {
+        $this->wpdb( [] );
+        $this->stubTaxonomies( [] );
+        $star    = [ 'name' => 'featured', 'label' => 'Featured', 'kind' => 'taxonomy', 'source' => 'product_visibility', 'display' => 'toggle', 'settings' => [ 'true_value' => 'featured' ], 'post_type' => 'product' ];
+        $catalog = new SourceCatalog( [ 'WooCommerce' => static fn() => [ $star ] ] );
+
+        $offered = $catalog->for_post_type( 'product' )[0];
+
+        self::assertSame( [ 'taxonomy:product_visibility', 'boolean', 'Featured' ], [ $offered['id'], $offered['shape'], $offered['title'] ] );
+        self::assertSame( [ 'taxonomy', [ 'true_value' => 'featured' ] ], [ $offered['template']['kind'], $offered['template']['settings'] ] );
+        self::assertSame( [ 'field:post_title' ], array_column( $catalog->for_post_type( 'post' ), 'id' ), 'Posts have no star.' );
     }
 
     public function test_a_field_with_no_data_on_the_post_type_is_dropped(): void {

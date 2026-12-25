@@ -12,6 +12,7 @@ use Brain\Monkey\Functions;
 use HookedOnFacets\Filter\Resolver;
 use Mockery;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -28,6 +29,13 @@ final class ResolverCacheTest extends TestCase {
     private int $queryCount;
     private int $indexVersion;
 
+    /** @var array<int, array<string, mixed>> */
+    private array $facets = [ [ 'name' => 'brand', 'kind' => 'taxonomy', 'display' => 'checkbox', 'settings' => [] ] ];
+
+    /** The wpdb method that fails, and how: with an 'error', or with a connection that is 'gone' for good. */
+    private string $failing = '';
+    private string $trouble = '';
+
     protected function setUp(): void {
         parent::setUp();
         Monkey\setUp();
@@ -42,14 +50,13 @@ final class ResolverCacheTest extends TestCase {
             return true;
         } );
 
-        // wp_json_encode → json_encode; index version read from a test field.
-        Functions\when( 'wp_json_encode' )->alias( static fn( $data ) => json_encode( $data ) );
+        // Index version read from a test field.
         Functions\when( 'get_option' )->alias( function ( $name, $default = false ) {
             if ( $name === Resolver::VERSION_OPTION ) {
                 return $this->indexVersion;
             }
             if ( $name === 'hof_facets' ) {
-                return [ [ 'name' => 'brand', 'kind' => 'taxonomy', 'display' => 'checkbox', 'settings' => [] ] ];
+                return $this->facets;
             }
             return $default;
         } );
@@ -59,9 +66,19 @@ final class ResolverCacheTest extends TestCase {
         $wpdb->shouldReceive( 'prepare' )->andReturnUsing( static fn( $sql ) => $sql );
         $wpdb->shouldReceive( 'get_col' )->andReturnUsing( function () {
             $this->queryCount++;
-            return [ '1', '2', '3' ];
+            return $this->answer( 'get_col', [ '1', '2', '3' ], [] );
         } );
-        $GLOBALS['wpdb'] = $wpdb;
+        $wpdb->dbh        = (object) [];
+        $wpdb->last_error = '';
+        $GLOBALS['wpdb']  = $wpdb;
+    }
+
+    /** For a query that fails wpdb gives the same as when there is nothing to find. */
+    private function answer( string $method, array $found, ?array $nothing ): ?array {
+        $trouble = $method === $this->failing ? $this->trouble : '';
+        $GLOBALS['wpdb']->last_error = $trouble === 'error' ? 'Deadlock found when trying to get lock' : '';
+        $GLOBALS['wpdb']->dbh        = $trouble === 'gone' ? null : (object) [];
+        return $trouble === '' ? $found : $nothing;
     }
 
     protected function tearDown(): void {
@@ -79,6 +96,51 @@ final class ResolverCacheTest extends TestCase {
         self::assertSame( [ 1, 2, 3 ], $first );
         self::assertSame( [ 1, 2, 3 ], $second );
         self::assertSame( 1, $this->queryCount, 'The cached second call must not re-query the DB.' );
+    }
+
+    public function test_the_page_before_any_filter_is_remembered_too(): void {
+        $GLOBALS['wpdb']->shouldReceive( 'get_results' )->once()->andReturn( [ [ 'value' => 'acme', 'display' => 'Acme', 'cnt' => 3 ] ] );
+
+        $first = ( new Resolver() )->resolve( [] );
+
+        self::assertNull( $first['ids'] );
+        self::assertSame( $first, ( new Resolver() )->resolve( [] ), 'Counted once, for the page most shoppers see.' );
+    }
+
+    #[DataProvider( 'trouble' )]
+    public function test_matches_are_not_remembered_when_the_query_failed( string $trouble ): void {
+        [ $this->failing, $this->trouble ] = [ 'get_col', $trouble ];
+        self::assertSame( [], ( new Resolver() )->resolve_ids( [ 'brand' => [ 'acme' ] ] ) );
+
+        $this->failing = '';
+        self::assertSame( [ 1, 2, 3 ], ( new Resolver() )->resolve_ids( [ 'brand' => [ 'acme' ] ] ), 'Asked again, the database has an answer.' );
+        self::assertSame( [ 1, 2, 3 ], ( new Resolver() )->resolve_ids( [ 'brand' => [ 'acme' ] ] ) );
+        self::assertSame( 2, $this->queryCount, 'That one is remembered.' );
+    }
+
+    #[DataProvider( 'trouble' )]
+    public function test_neither_is_a_page_with_counts_when_one_of_its_queries_failed( string $trouble ): void {
+        $this->facets[] = [ 'name' => 'price', 'kind' => 'meta', 'display' => 'range', 'settings' => [] ];
+        $GLOBALS['wpdb']->shouldReceive( 'get_results' )->andReturnUsing( fn() => $this->answer( 'get_results', [ [ 'value' => 'acme', 'display' => 'Acme', 'cnt' => 3 ] ], [] ) );
+        $GLOBALS['wpdb']->shouldReceive( 'get_row' )->andReturnUsing( fn() => $this->answer( 'get_row', [ 'lo' => '5', 'hi' => '9' ], null ) );
+        $this->trouble = $trouble;
+
+        foreach ( [ 'get_col', 'get_results', 'get_row' ] as $method ) {
+            $this->cache   = [];
+            $this->failing = $method;
+            ( new Resolver() )->resolve( [ 'brand' => [ 'acme' ] ] );
+
+            $this->failing = '';
+            $answer        = ( new Resolver() )->resolve( [ 'brand' => [ 'acme' ] ] );
+            self::assertSame( [ 1, 2, 3 ], $answer['ids'], $method );
+            self::assertSame( 3, $answer['counts']['brand']['buckets'][0]['count'] ?? null, $method );
+            self::assertSame( 9.0, $answer['counts']['price']['max'], $method );
+        }
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function trouble(): array {
+        return [ 'an error' => [ 'error' ], 'no connection any more' => [ 'gone' ] ];
     }
 
     public function test_version_bump_busts_the_cache(): void {

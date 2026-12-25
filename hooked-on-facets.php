@@ -108,19 +108,26 @@ require_once HOF_PLUGIN_DIR . 'includes/uninstall.php';
 |--------------------------------------------------------------------------
 | Activator installs the schema (network-aware on multisite). Deactivator
 | preserves data (only flushes rewrites + scheduled events). Uninstall is
-| hof_uninstall() (includes/uninstall.php) — opt-in, per-site on multisite —
-| registered as the uninstall hook on activation.
+| hof_uninstall() (includes/uninstall.php), opt-in, per-site on multisite.
+| Activation registers it. WordPress skips that hook on updates, so a site that
+| activated a version before 1.4 gets it on deactivation, which comes before
+| every delete.
 */
 register_activation_hook( __FILE__, [ \HookedOnFacets\Activator::class, 'activate' ] );
-register_activation_hook( __FILE__, static function (): void {
-    register_uninstall_hook( HOF_PLUGIN_FILE, 'hof_uninstall' );
-} );
 register_deactivation_hook( __FILE__, [ \HookedOnFacets\Deactivator::class, 'deactivate' ] );
+$hof_register_uninstall = static function (): void {
+    register_uninstall_hook( HOF_PLUGIN_FILE, 'hof_uninstall' );
+};
+register_activation_hook( __FILE__, $hof_register_uninstall );
+register_deactivation_hook( __FILE__, $hof_register_uninstall );
+
+add_action( 'admin_notices', [ \HookedOnFacets\Activator::class, 'database_notice' ] );
 
 // Multisite: seed the index table on any site added to the network while HOF
 // is network-active. Priority 900 so it runs after core finishes initializing
 // the new site's tables.
 add_action( 'wp_initialize_site', [ \HookedOnFacets\Activator::class, 'install_new_site' ], 900 );
+add_filter( 'wpmu_drop_tables', [ \HookedOnFacets\Activator::class, 'drop_with_site' ], 10, 2 );
 
 /*
 |--------------------------------------------------------------------------

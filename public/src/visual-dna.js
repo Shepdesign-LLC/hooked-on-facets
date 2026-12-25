@@ -7,8 +7,8 @@
 //   url   → fetch+image    →  …
 //   eyedrop → hex          →  nearestTerm()  →  …
 //
-// Listeners attach to the facet wrapper so they survive refresh.js's
-// innerHTML swap.
+// A refresh leaves this facet as it is: the color taken from an image is known
+// here only (see swapFacets() in refresh.js).
 
 export function initVisualDna(store) {
     const wired = new WeakSet();
@@ -23,8 +23,25 @@ export function initVisualDna(store) {
 
     wire();
     document.addEventListener('hof:refresh', (e) => {
-        if (e.detail?.phase === 'end') wire();
+        if (e.detail?.phase !== 'end') return;
+        wire();
+        // The color may be gone, with its chip, "Clear all" or the Back button, or
+        // another one is on, from a second facet of this kind.
+        document.querySelectorAll('.hof-facet-visual-dna').forEach((facetEl) => {
+            const result = facetEl.querySelector('[data-hof-visual-result]');
+            if (result) result.hidden = !isOn.get(facetEl)?.(store.get());
+        });
     });
+}
+
+/** By facet: whether the color in its result is what a state filters by. */
+const isOn = new WeakMap();
+
+const targetOf = (facetEl) => facetEl.getAttribute('data-hof-target-facet') || '';
+
+function hideResult(facetEl) {
+    const result = facetEl.querySelector('[data-hof-visual-result]');
+    if (result) result.hidden = true;
 }
 
 function attach(facetEl, store) {
@@ -110,7 +127,7 @@ async function runUrl(facetEl, store, url) {
         commitColors(facetEl, store, palette);
     } catch (err) {
         showStatus(facetEl, 'error',
-            "Couldn't sample that URL. The image host may block cross-origin reads — try downloading and dropping the file instead.");
+            "Couldn't read that image, its site may not allow it. Download it and drop the file here instead.");
     }
 }
 
@@ -134,7 +151,7 @@ async function commitColors(facetEl, store, palette) {
     if (!palette || palette.length === 0) return;
     const primary     = palette[0].hex;
     const map         = readColorMap(facetEl);
-    const targetFacet = facetEl.getAttribute('data-hof-target-facet') || '';
+    const targetFacet = targetOf(facetEl);
     const cfg         = window.hofPublic || {};
 
     // v3 path — server matches the query palette against each product's
@@ -158,13 +175,13 @@ async function commitColors(facetEl, store, palette) {
             if (res.ok && body.ok && body.indexed_count > 0 && Array.isArray(body.ids) && body.ids.length > 0) {
                 const nearest = map.length
                     ? nearestTerm(primary, map)
-                    : { hex: primary, label: 'similar products' };
+                    : { hex: primary, label: 'similar colors' };
                 renderResult(facetEl, primary, nearest, {
                     mode: palette.length > 1 ? 'palette' : 'ranked',
-                    count: body.returned_count,
                     palette,
                 });
                 hideStatus(facetEl);
+                isOn.set(facetEl, (state) => String(state._visual_ids) === String(body.ids));
                 if (targetFacet) store.set(targetFacet, []);
                 store.set('_visual_ids', body.ids);
                 return;
@@ -178,7 +195,7 @@ async function commitColors(facetEl, store, palette) {
     // v1 fallback — snap to nearest existing color term using the primary.
     if (!map.length) {
         showStatus(facetEl, 'error',
-            'No color terms available — the target facet has no matchable colors.');
+            'There are no colors to match yet.');
         return;
     }
     const nearest = nearestTerm(primary, map);
@@ -188,14 +205,16 @@ async function commitColors(facetEl, store, palette) {
     }
     renderResult(facetEl, primary, nearest, { mode: 'snap' });
     hideStatus(facetEl);
+    isOn.set(facetEl, (state) => [state[targetFacet]].flat().includes(nearest.slug));
     if (targetFacet) store.set(targetFacet, [nearest.slug]);
 }
 
 function clearResult(facetEl, store) {
-    const targetFacet = facetEl.getAttribute('data-hof-target-facet') || '';
-    const result      = facetEl.querySelector('[data-hof-visual-result]');
+    const targetFacet = targetOf(facetEl);
     const url         = facetEl.querySelector('[data-hof-visual-url]');
-    if (result) result.hidden = true;
+    // The button goes with the result, and the focus would go with both.
+    if (facetEl.contains(document.activeElement)) facetEl.querySelector('[data-hof-visual-drop]')?.focus({ preventScroll: true });
+    hideResult(facetEl);
     if (url) url.value = '';
     hideStatus(facetEl);
     store.set('_visual_ids', null);
@@ -245,15 +264,7 @@ function renderResult(facetEl, hex, nearest, opts = {}) {
         }
     }
 
-    if (captionEl) {
-        if (opts.mode === 'palette') {
-            captionEl.textContent = `Ranked by palette ΔE${opts.count ? ` (${opts.count} closest):` : ':'}`;
-        } else if (opts.mode === 'ranked') {
-            captionEl.textContent = `Ranked by visual ΔE${opts.count ? ` (${opts.count} closest):` : ':'}`;
-        } else {
-            captionEl.textContent = 'Closest match:';
-        }
-    }
+    if (captionEl) captionEl.textContent = opts.mode === 'snap' ? 'Closest match:' : 'Closest first:';
     if (matchEl) {
         matchEl.innerHTML = '';
         const dot = document.createElement('span');
@@ -311,14 +322,32 @@ function collectBuckets(img) {
         if (a < 200) continue;
         const r = data[i], g = data[i + 1], b = data[i + 2];
         const key = (r >> 4) << 8 | (g >> 4) << 4 | (b >> 4);
-        const ex  = buckets.get(key);
-        if (ex) { ex.count++; ex.r += r; ex.g += g; ex.b += b; }
-        else    { buckets.set(key, { count: 1, r, g, b }); }
+        const ex  = buckets.get(key) || { count: 0, r: 0, g: 0, b: 0, edge: 0, middle: 0 };
+        ex.count++; ex.r += r; ex.g += g; ex.b += b;
+        const x = (i / 4) % W, y = Math.floor(i / 4 / W);
+        const inset = Math.min(x, y, W - 1 - x, H - 1 - y);
+        if (inset < 4) ex.edge++;
+        if (inset >= W / 4) ex.middle++;
+        buckets.set(key, ex);
     }
     if (buckets.size === 0) return null;
-    const sorted = Array.from(buckets.values()).sort((a, b) => b.count - a.count);
+    const sorted = withoutBackdrop(Array.from(buckets.values())).sort((a, b) => b.count - a.count);
     const total  = sorted.reduce((s, b) => s + b.count, 0);
     return { sorted, total };
+}
+
+// Shops often photograph all products on the same backdrop. Counted as a color
+// it makes every product as close as any other. So a color doesn't count when
+// it runs all along the edge and most of the middle is something else.
+function withoutBackdrop(buckets) {
+    const labOf    = (b) => hexToLab(rgbToHex(b.r / b.count, b.g / b.count, b.b / b.count));
+    const edge     = labOf(buckets.reduce((most, b) => (b.edge > most.edge ? b : most)));
+    const backdrop = new Set(buckets.filter((b) => deltaE(labOf(b), edge) < 10));
+    const share    = (area) => {
+        const sum = (list) => [...list].reduce((s, b) => s + b[area], 0);
+        return sum(backdrop) / sum(buckets);
+    };
+    return share('edge') > 0.8 && share('middle') < 0.5 ? buckets.filter((b) => !backdrop.has(b)) : buckets;
 }
 
 // Single dominant hex — v2 single-color path.

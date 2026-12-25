@@ -1,160 +1,177 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { IconRotate, IconTrash } from '@tabler/icons-react';
 import { getTelemetry, resetTelemetry } from '../api.js';
-import Tip from './ui/Tip.jsx';
+import Notice from './ui/Notice.jsx';
+import Stat from './ui/Stat.jsx';
+import ViewHeader from './ui/ViewHeader.jsx';
 import { ago, fmt } from '../lib/format.js';
 
-const INTERCEPT_TIP =
-    "How HOF found the loop. Main query, archive, taxonomy, search and home are the page's own query, which includes " +
-    'a Gutenberg Query Loop on a block theme. Bricks class means a query loop element tagged hof. Elementor means a ' +
-    'widget with Query ID hof. Opt-in means a block or shortcode targeted it.';
-
-// Label for each intercept type. Kept aligned with the signature scheme
-// QueryHook::loop_signature() and the page-builder integrations emit.
-const TYPE_LABEL = {
-    archive:    'Post type archive',
-    tax:        'Taxonomy',
-    search:     'Search',
-    home:       'Home',
-    main:       'Main query',
-    opt_in:     'Opt-in (block / shortcode)',
-    bricks:     'Bricks class: hof',
-    elementor:  'Elementor Query ID: hof',
-    breakdance: 'Breakdance Array Query',
-    divi:       'Divi module',
-    unknown:    'Unknown',
+// How a list came to react to filters: [label, what it means]. The keys are
+// the types QueryHook::loop_signature() and the page builder integrations send.
+const FOUND_THROUGH = {
+    archive:    ['Shop or archive page', 'The page that lists every item of this kind.'],
+    tax:        ['Category page', 'The page of one category, tag or attribute.'],
+    search:     ['Search results', 'The page shoppers see after searching your site.'],
+    home:       ['Blog page', 'The page with your latest posts.'],
+    main:       ['Page list', 'The main list of a page.'],
+    opt_in:     ['Block or code', 'A block, shortcode or custom code turned filters on for this list.'],
+    bricks:     ['Bricks', <>A query loop element with the CSS class <code>hof</code>.</>],
+    elementor:  ['Elementor', <>A widget with the Query ID <code>hof</code>.</>],
+    breakdance: ['Breakdance', 'A Post Loop Builder with an Array query that includes your filters.'],
+    divi:       ['Divi', 'A Divi module with the filter code added.'],
 };
+const FOUND_OTHERWISE = ['Other', "The list was found in a way this version doesn't know."];
 
-export default function QueryLoops() {
+// The server sends only the post type's slug. These three have a common name,
+// any other gets its label from the index, and an unknown one shows as missing.
+const CONTENT = { product: 'Products', post: 'Posts', page: 'Pages', unknown: '-' };
+
+const RESET_QUESTION =
+    'Reset these counters? This also clears the numbers on the Dashboard: filter speed, the most used facets and the ' +
+    'filters that found nothing.';
+
+/**
+ * The lists the filters work on, as recorded each time a shopper filters one.
+ *
+ * `onTelemetry` gets every answer: the Dashboard and the rail show some of the
+ * same numbers, and Reset counters clears those too. `postTypes` are the ones
+ * in the index.
+ */
+export default function QueryLoops({ postTypes = [], onTelemetry }) {
     const [telemetry, setTelemetry] = useState(null);
-    const [loading, setLoading]     = useState(true);
-    const [error, setError]         = useState(null);
-    const [resetting, setResetting] = useState(false);
+    const [busy, setBusy] = useState(''); // 'load', 'reset' or ''
+    const [error, setError] = useState(null); // { text, retry }
+    const root = useRef(null);
 
-    const reload = () => {
-        setLoading(true);
-        return getTelemetry()
-            .then(setTelemetry)
-            .catch((e) => setError(e.message || 'Failed to load telemetry.'))
-            .finally(() => setLoading(false));
+    const show = (answer) => {
+        setTelemetry(answer);
+        onTelemetry(answer);
     };
 
-    useEffect(() => { reload(); }, []);
+    const load = () => {
+        setBusy('load');
+        setError(null);
+        getTelemetry()
+            .then(show)
+            .catch((e) => setError({ text: `Could not load your lists: ${e.message}`, retry: true }))
+            .finally(() => setBusy(''));
+    };
+    useEffect(load, []);
+
+    // The button goes away when it is pressed, so the screen takes the focus.
+    const retry = () => {
+        root.current.focus();
+        load();
+    };
+
+    const lists = telemetry?.loops?.signatures || [];
+    const avgMs = telemetry?.resolver?.avg_ms;
 
     const reset = async () => {
-        if (!window.confirm('Reset all hooked-loop counters? This clears the avg query time samples too.')) return;
-        setResetting(true);
+        if (busy || lists.length === 0 || !window.confirm(RESET_QUESTION)) return;
+        setBusy('reset');
         setError(null);
         try {
-            const fresh = await resetTelemetry();
-            setTelemetry(fresh);
+            show(await resetTelemetry());
         } catch (e) {
-            setError(e.message || 'Reset failed.');
+            setError({ text: `Could not reset the counters: ${e.message}` });
         } finally {
-            setResetting(false);
+            setBusy('');
         }
     };
 
-    const signatures = telemetry?.loops?.signatures || [];
-    const distinct   = telemetry?.loops?.count ?? 0;
-    const totalHits  = telemetry?.loops?.total_hits ?? 0;
-    const avgMs      = telemetry?.resolver?.avg_ms;
+    // Neither button is ever disabled: that would drop the keyboard focus.
+    const actions = (
+        <>
+            <button type="button" className="hof-btn" onClick={() => !busy && load()} aria-disabled={busy !== ''}>
+                <IconRotate size={14} stroke={1.75} aria-hidden="true" className={busy === 'load' ? 'hof-spin' : ''} />
+                Reload
+            </button>
+            <button
+                type="button"
+                className="hof-btn hof-btn-danger"
+                onClick={reset}
+                aria-disabled={busy !== '' || lists.length === 0}
+            >
+                <IconTrash size={14} stroke={1.75} aria-hidden="true" />
+                {busy === 'reset' ? 'Resetting…' : 'Reset counters'}
+            </button>
+        </>
+    );
 
     return (
-        <div className="hof-loops">
-            <header className="hof-view-header">
-                <h2 className="hof-view-title">Query loops</h2>
-                <div className="hof-view-actions">
-                    <button
-                        type="button"
-                        className="hof-btn"
-                        onClick={reload}
-                        disabled={loading || resetting}
-                        title="Reload"
-                    >
-                        <IconRotate size={14} stroke={1.75} aria-hidden="true" className={loading ? 'hof-spin' : ''} />
-                        Reload
-                    </button>
-                    <button
-                        type="button"
-                        className="hof-btn hof-btn-danger"
-                        onClick={reset}
-                        disabled={resetting || distinct === 0}
-                    >
-                        <IconTrash size={14} stroke={1.75} aria-hidden="true" />
-                        {resetting ? 'Resetting…' : 'Reset counters'}
-                    </button>
-                </div>
-            </header>
-
-            <p className="hof-indexer-blurb">
-                Every WP_Query loop the Auto-Hook Engine intercepts is captured here by intercept type and post type.
-                Counts increment on every server-rendered page that the engine binds — visit a shop archive with
-                <code> ?hof[…]=…</code> params to populate this list.
-            </p>
+        <div className="hof-loops" ref={root} tabIndex={-1}>
+            <ViewHeader
+                title="Query loops"
+                lede="The lists on your site that react to filters, like your shop page, found as shoppers filter them."
+                actions={actions}
+            />
 
             {error && (
-                <div className="hof-indexer-error" role="alert">
-                    <span>{error}</span>
+                <Notice
+                    type="error"
+                    action={error.retry && <button type="button" className="hof-btn hof-btn-sm" onClick={retry}>Try again</button>}
+                >
+                    {error.text}
+                </Notice>
+            )}
+
+            {!telemetry && !error && <p className="hof-dash-empty">Loading your lists…</p>}
+
+            {telemetry && (
+                <div className="hof-dash-stats">
+                    <Stat label="Lists found" value={fmt(telemetry.loops?.count ?? 0)} />
+                    <Stat label="Times filtered" value={fmt(telemetry.loops?.total_hits ?? 0)} />
+                    <Stat
+                        label="Filter speed"
+                        value={typeof avgMs === 'number'
+                            ? <>{avgMs.toFixed(1)}<span className="hof-stat-unit">ms</span></>
+                            : null}
+                        empty="Shows up once shoppers use a filter."
+                    />
                 </div>
             )}
 
-            <div className="hof-dash-stats">
-                <Stat label="Distinct loops"  value={fmt(distinct)} />
-                <Stat label="Total intercepts" value={fmt(totalHits)} />
-                <Stat
-                    label="Avg query time"
-                    value={
-                        avgMs !== null && avgMs !== undefined
-                            ? <><span>{avgMs.toFixed(1)}</span><span className="hof-stat-unit">ms</span></>
-                            : <><span>—</span><span className="hof-stat-unit">ms</span></>
-                    }
-                />
-            </div>
-
-            <p className="hof-eyebrow hof-dash-section-label">Hooked loops</p>
-
-            {loading && signatures.length === 0 ? (
-                <p className="hof-dash-empty">Loading telemetry…</p>
-            ) : signatures.length === 0 ? (
+            {telemetry && lists.length === 0 && (
                 <p className="hof-dash-empty">
-                    No intercepts captured yet. The engine records a loop the first time it binds facets to a query.
+                    No lists yet. Open your shop, pick a filter, then come back here and press Reload. A list that still
+                    doesn&apos;t show up isn&apos;t connected to your filters.
                 </p>
-            ) : (
+            )}
+
+            {lists.length > 0 && (
                 <div className="hof-table-wrap">
                     <table className="hof-table">
                         <thead>
                             <tr>
-                                <th scope="col">Loop</th>
-                                <th scope="col">Intercept<Tip text={INTERCEPT_TIP} /></th>
-                                <th scope="col">Post type</th>
-                                <th scope="col">Last seen</th>
-                                <th scope="col" className="hof-num">Hits</th>
+                                <th scope="col">List</th>
+                                <th scope="col">Found through</th>
+                                <th scope="col">Last filtered</th>
+                                <th scope="col" className="hof-num">Times filtered</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {signatures.map((s) => (
-                                <tr key={s.signature}>
-                                    <td><code className="hof-loops-sig">{s.signature}</code></td>
-                                    <td><span className="hof-chip">{TYPE_LABEL[s.type] || TYPE_LABEL.unknown}</span></td>
-                                    <td><code>{s.post_type}</code></td>
-                                    <td>{s.last ? ago(s.last) : '—'}</td>
-                                    <td className="hof-num">{fmt(s.count)}</td>
-                                </tr>
-                            ))}
+                            {lists.map((s) => {
+                                const [label, meaning] = FOUND_THROUGH[s.type] || FOUND_OTHERWISE;
+                                const content = CONTENT[s.post_type]
+                                    || postTypes.find((p) => p.slug === s.post_type)?.label
+                                    || s.post_type;
+                                return (
+                                    <tr key={s.signature}>
+                                        <td><span className="hof-row-name">{content}</span></td>
+                                        <td data-label="Found through">
+                                            <span className="hof-chip">{label}</span>
+                                            <p className="hof-dash-facet-source">{meaning}</p>
+                                        </td>
+                                        <td data-label="Last filtered">{s.last ? ago(s.last) : '-'}</td>
+                                        <td data-label="Times filtered" className="hof-num">{fmt(s.count)}</td>
+                                    </tr>
+                                );
+                            })}
                         </tbody>
                     </table>
                 </div>
             )}
-        </div>
-    );
-}
-
-function Stat({ label, value }) {
-    return (
-        <div className="hof-stat">
-            <p className="hof-eyebrow">{label}</p>
-            <p className="hof-stat-value">{value}</p>
         </div>
     );
 }

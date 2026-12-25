@@ -9,11 +9,11 @@ What you need to run HOF without sadness.
 | PHP | 8.2 | 8.3+ |
 | WordPress | 6.4 | latest |
 | WooCommerce *(if filtering products)* | 8.0 | latest |
-| MySQL | 8.0.31 | latest |
+| MySQL, or MariaDB | 8.0.31, or 10.3 | latest |
 | Memory limit | 128M | 256M+ |
 
 > [!IMPORTANT]
-> MySQL **8.0.31 or newer** is required. The resolver runs on the SQL `INTERSECT` operator, which MySQL added in 8.0.31. MariaDB does not implement `INTERSECT` the same way and is not supported.
+> The resolver runs on the SQL `INTERSECT` operator, which MySQL added in **8.0.31** and MariaDB in **10.3**. On an older database one filter works, but two together show nothing. The Plugins screen says so when that is the case.
 >
 > We also don't support PHP 7.x. PHP 7.4 has been EOL since November 2022. If your host is still on it, ask them why.
 

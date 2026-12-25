@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+    TYPES,
     defaultType,
     explainer,
     explainerText,
@@ -42,16 +43,31 @@ const title = {
 };
 
 describe('sourceOptionLabel', () => {
-    it('matches the mockup wording', () => {
-        expect(sourceOptionLabel(brand)).toBe('Attribute: pa_brand (8 values)');
-        expect(sourceOptionLabel(category)).toBe('Taxonomy: product_cat (23 terms)');
+    it('names a source the way the shop does, with the technical name after it', () => {
+        expect(sourceOptionLabel(brand)).toBe('Brand (pa_brand), 8 values');
+        expect(sourceOptionLabel(category)).toBe('Category (product_cat), 23 terms');
+        expect(sourceOptionLabel(difficulty)).toBe('Difficulty (ACF: difficulty), 3 values');
         expect(sourceOptionLabel(price)).toBe('WooCommerce price');
-        expect(sourceOptionLabel(difficulty)).toBe('ACF: difficulty (3 values)');
         expect(sourceOptionLabel(title)).toBe('Post title');
     });
 
-    it('singularises a count of one', () => {
-        expect(sourceOptionLabel({ ...brand, count: 1 })).toBe('Attribute: pa_brand (1 value)');
+    it('says what a field holds when it has no list of values', () => {
+        const field = (shape) => ({ ...difficulty, shape, count: null });
+
+        expect(sourceOptionLabel(field('numeric'))).toBe('Difficulty (ACF: difficulty), number');
+        expect(sourceOptionLabel(field('date'))).toBe('Difficulty (ACF: difficulty), date');
+        expect(sourceOptionLabel(field('boolean'))).toBe('Difficulty (ACF: difficulty), yes/no');
+        expect(sourceOptionLabel(field('text'))).toBe('Difficulty (ACF: difficulty)');
+    });
+
+    it('uses the technical name alone when there is no other', () => {
+        expect(sourceOptionLabel({ ...category, title: 'product_cat' })).toBe('product_cat, 23 terms');
+        expect(sourceOptionLabel({ ...difficulty, title: '' })).toBe('ACF: difficulty, 3 values');
+    });
+
+    it('singularises a count of one, and separates thousands', () => {
+        expect(sourceOptionLabel({ ...brand, count: 1 })).toBe('Brand (pa_brand), 1 value');
+        expect(sourceOptionLabel({ ...category, count: 1200 })).toBe('Category (product_cat), 1,200 terms');
     });
 });
 
@@ -66,8 +82,8 @@ describe('fitReason', () => {
     it('explains why a type does not fit', () => {
         expect(fitReason('range', brand)).toBe('Needs a number');
         expect(fitReason('hierarchy', brand)).toBe('Needs a nested taxonomy');
-        expect(fitReason('swatch', brand)).toBe('Needs a color attribute');
-        expect(fitReason('swiper', brand)).toBe('Needs a visual source');
+        expect(fitReason('swatch', price)).toBe('Needs an attribute or taxonomy');
+        expect(fitReason('swiper', price)).toBe('Needs an attribute or taxonomy');
         expect(fitReason('search', brand)).toBe('Needs text');
         expect(fitReason('checkbox', price)).toBe('Needs a list of values');
         expect(fitReason('toggle', brand)).toBe('Needs a yes/no field');
@@ -80,6 +96,12 @@ describe('fitReason', () => {
         expect(fitReason('swiper', color)).toBeNull();
         expect(fitReason('range', price)).toBeNull();
         expect(fitReason('search', title)).toBeNull();
+    });
+
+    it.each(['swatch', 'swiper'])('fits %s to any attribute or taxonomy, because the color fields only appear once such a facet is saved', (type) => {
+        expect(fitReason(type, { ...color, visual: false })).toBeNull();
+        expect(fitReason(type, category)).toBeNull();
+        expect(fitReason(type, difficulty)).toBe('Needs an attribute or taxonomy');
     });
 
     it('never blocks view types, which read no source', () => {
@@ -109,7 +131,36 @@ describe('typeState', () => {
     it('marks Pro types unavailable when the add-on is inactive', () => {
         const state = typeState(typeDef('swiper'), ctx({ source: color, available: ['checkbox', 'swatch'] }));
 
-        expect(state).toEqual({ disabled: true, subtitle: 'Part of HOF Pro' });
+        expect(state).toEqual({ disabled: true, subtitle: 'Part of Pro' });
+    });
+
+    it('says of the stored type too that this site cannot show it, instead of how to set it up', () => {
+        const available = ['checkbox', 'swatch'];
+
+        expect(typeState(typeDef('swiper'), ctx({ available, current: 'swiper' }))).toEqual({ disabled: false, subtitle: 'Part of Pro' });
+        expect(typeState(typeDef('ask'), ctx({ available, current: 'ask' }))).toEqual({ disabled: false, subtitle: 'Part of Pro' });
+        expect(typeState(typeDef('radio'), ctx({ available, current: 'radio' }))).toEqual({ disabled: false, subtitle: 'Not available' });
+    });
+
+    it('says to add the colors when no term has one yet', () => {
+        const bare = { ...color, visual: false };
+
+        expect(typeState(typeDef('swatch'), ctx({ source: bare }))).toEqual({ disabled: false, subtitle: 'Add colors after saving' });
+        expect(typeState(typeDef('swatch'), ctx({ source: bare, current: 'swatch' })).subtitle).toBe('Add colors after saving');
+        expect(typeState(typeDef('swatch'), ctx({ source: color })).subtitle).toBe('Color or image tiles');
+    });
+
+    it('opens every type again from one that reads no source', () => {
+        for (const current of ['pagination', 'ask', 'visual_dna', 'saved_bin']) {
+            const state = typeState(typeDef('checkbox'), ctx({ facet: { source: '' }, source: null, current }));
+            expect(state, current).toEqual({ disabled: false, subtitle: 'Pick several' });
+        }
+    });
+
+    it('still marks a Pro type unavailable from one that reads no source', () => {
+        const state = typeState(typeDef('matrix'), ctx({ facet: {}, source: null, available: ['checkbox', 'pagination'], current: 'pagination' }));
+
+        expect(state).toEqual({ disabled: true, subtitle: 'Part of Pro' });
     });
 
     it('asks for a source first when none is chosen', () => {
@@ -158,6 +209,25 @@ describe('sourcePatch', () => {
         expect(sourcePatch(toggle, {}).settings).toEqual({ true_value: 'instock' });
         expect(sourcePatch(brand, { settings: { true_value: 'x' } }).settings).toEqual({});
     });
+
+    it('fills in a slug no other facet has', () => {
+        expect(sourcePatch(price, {}, null, ['brand', 'price']).name).toBe('price-2');
+        expect(sourcePatch(price, {}, null, ['price', 'price-2']).name).toBe('price-3');
+        expect(sourcePatch(price, {}, null, ['brand']).name).toBe('price');
+    });
+
+    it('never fills in a slug that blocks saving', () => {
+        const named = (name) => ({ ...brand, template: { ...brand.template, name } });
+
+        // An attribute named in Cyrillic has no slug letters left; one named "3D ready" starts with a digit.
+        expect(sourcePatch(named(''), {}).name).toBe('facet');
+        expect(sourcePatch(named(''), {}, null, ['facet']).name).toBe('facet-2');
+        expect(sourcePatch(named('3d-ready'), {}).name).toBe('facet-3d-ready');
+        // The index has room for 64 characters, the number at the end included.
+        const long = 'field_'.repeat(20);
+        expect(sourcePatch(named(long), {}).name).toBe(long.slice(0, 64));
+        expect(sourcePatch(named(long), {}, null, [long.slice(0, 64)]).name).toBe(`${long.slice(0, 62)}-2`);
+    });
 });
 
 describe('explainer', () => {
@@ -171,6 +241,12 @@ describe('explainer', () => {
         expect(b).not.toContain('Tundra');
     });
 
+    it('writes names as the shop does, not as WordPress stores them', () => {
+        const text = explainerText(explainer({ ...brand, empty_terms: ['Hats &amp; Gloves', 'D&#039;Orsay'] }, { noun: 'products' }));
+
+        expect(text).toContain("Hats & Gloves, D'Orsay have no products yet.");
+    });
+
     it('explains an attribute', () => {
         expect(explainerText(explainer(brand))).toContain('pa_brand is its internal name (pa stands for product attribute).');
     });
@@ -182,14 +258,37 @@ describe('explainer', () => {
         expect(text).toContain('some are nested, so Hierarchy is available');
     });
 
-    it('mentions swatches for a visual attribute', () => {
-        expect(explainerText(explainer(color))).toContain('Fluid swatches can render real color circles');
+    it('mentions swatches for a visual attribute, without claiming every value has a color', () => {
+        const text = explainerText(explainer(color));
+
+        expect(text).toContain('so Fluid swatches and Swipe deck can show them');
+        expect(text).not.toContain('Each value');
     });
 
     it('explains the price, an integration field and title search', () => {
         expect(explainerText(explainer(price))).toContain('read from WooCommerce directly');
         expect(explainerText(explainer(difficulty, { noun: 'guides' }))).toContain('has 3 distinct values across your guides');
         expect(explainerText(explainer(title, { noun: 'products' }))).toContain('against the product title');
+    });
+
+    it('describes a number as two boxes, which is what shoppers get, not a slider', () => {
+        const distance = { ...difficulty, source: 'distance', shape: 'numeric', count: null };
+
+        expect(explainerText(explainer(price))).toContain('shoppers set a minimum and a maximum');
+        expect(explainerText(explainer(distance))).toContain('shoppers set a minimum and a maximum');
+        expect(typeDef('range').hint).toBe('Between two numbers');
+    });
+
+    it('never says slider, or HOF, in anything the admin reads', () => {
+        const shapes = ['numeric', 'date', 'boolean', 'options'].map((shape) => ({ ...difficulty, shape }));
+        const said = [
+            ...TYPES.flatMap((t) => [t.label, t.hint, t.needs]),
+            ...[brand, category, color, price, title, null, ...shapes].map((src) => explainerText(explainer(src))),
+            typeState(typeDef('swiper'), { facet: {}, source: null, available: [], current: 'checkbox' }).subtitle,
+        ].join(' ');
+
+        expect(said).not.toMatch(/slider/i);
+        expect(said).not.toMatch(/\bHOF\b/);
     });
 
     it('bolds the key terms', () => {

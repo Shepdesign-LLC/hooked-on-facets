@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createElement } from 'react';
+import { createElement, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 
@@ -13,9 +13,10 @@ vi.mock('../../public/src/styles/facets.css?inline', async () => {
 
 import { saveTokens } from '../../admin/src/api.js';
 import DesignTokens from '../../admin/src/components/DesignTokens.jsx';
-import { customCssFor, generatedCss, isHex, previewSafe, tokenBlock } from '../../admin/src/lib/tokens.js';
+import { cleanValue, customCssFor, generatedCss, isHex, previewSafe, tokenBlock } from '../../admin/src/lib/tokens.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+globalThis.CSS = { supports: () => true }; // jsdom has none; what it says is tested in styles-screen.test.js
 
 const BRAND = {
     '--hof-primary': '#534AB7',
@@ -36,15 +37,21 @@ const FACETS = [
     { name: 'color', label: 'Color' },
 ];
 
+// App holds the saved styles and the draft; this stands in for it. What App
+// adds (nothing is lost between screens) is tested in styles-screen.test.js.
+function Host() {
+    const [saved, onSaved] = useState(INITIAL);
+    const [draft, onDraft] = useState(null);
+    return createElement(DesignTokens, { saved, onSaved, draft, onDraft, facets: FACETS });
+}
+
 let root;
 let host;
-const mount = async (props = {}) => {
+const mount = async () => {
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
-    await act(async () => {
-        root.render(createElement(DesignTokens, { initial: INITIAL, facets: FACETS, ...props }));
-    });
+    await act(async () => { root.render(createElement(Host)); });
 };
 const $ = (sel) => host.querySelector(sel);
 const byText = (sel, text) => [...host.querySelectorAll(sel)].find((n) => n.textContent.trim() === text);
@@ -56,6 +63,7 @@ const type = async (el, value) => {
     });
 };
 const click = (el) => act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+const saveIsOff = () => byText('button', 'Save styles').getAttribute('aria-disabled') === 'true';
 
 afterEach(async () => {
     await act(async () => root?.unmount());
@@ -82,6 +90,23 @@ describe('tokens lib', () => {
         expect(customCssFor({ customCss: '  ', scope: 'facet', facet: 'brand' })).toBe('');
     });
 
+    // The server keeps comments in the box and leaves them out on the site.
+    it('leaves comments out of the CSS the site prints, as the server does', () => {
+        const css = "/* don't shrink */\n.hof-btn{x:y}";
+        expect(customCssFor({ customCss: css, scope: 'site', facet: '' })).toBe('.hof-btn{x:y}');
+        expect(customCssFor({ customCss: css, scope: 'facet', facet: 'brand' })).toBe('.hof-facet--brand .hof-btn{x:y}');
+        expect(customCssFor({ customCss: '.a::before{content:"/* no */"}', scope: 'site', facet: '' })).toBe('.a::before{content:"/* no */"}');
+        expect(customCssFor({ customCss: '.a{b:c} /* still typing', scope: 'site', facet: '' })).toBe('.a{b:c}');
+        expect(customCssFor({ customCss: '/* only a note */', scope: 'site', facet: '' })).toBe('');
+    });
+
+    it('reads a value as the server does', () => {
+        const color = (v) => cleanValue({ kind: 'color' }, v);
+        expect([' #534AB7; ', '0B6B3A', 'abc', '0B6B3A80', '12345', 'navy', undefined].map(color))
+            .toEqual(['#534AB7', '#0B6B3A', '#abc', '#0B6B3A80', '12345', 'navy', '']);
+        expect(cleanValue({ kind: 'size' }, '100')).toBe('100');
+    });
+
     it('appends custom CSS after the token block', () => {
         const out = generatedCss({ tokens: { '--a': '1' }, customCss: '.x{y:z}', scope: 'site', facet: '' });
         expect(out.endsWith('\n\n.x{y:z}')).toBe(true);
@@ -98,7 +123,7 @@ describe('tokens lib', () => {
     });
 });
 
-describe('Design tokens screen', () => {
+describe('Styles screen', () => {
     it('lists every token with its saved value', async () => {
         await mount();
         expect($('#hof-tk-hof-primary').value).toBe('#5b6cff');
@@ -106,11 +131,13 @@ describe('Design tokens screen', () => {
         expect($('#hof-tk-hof-font-body').value).toBe('inherit');
     });
 
-    it('keeps Save disabled until something changes', async () => {
+    it('switches Save off until something changes', async () => {
         await mount();
-        expect(byText('button', 'Save styles').disabled).toBe(true);
+        expect(saveIsOff()).toBe(true);
+        await click(byText('button', 'Save styles'));
+        expect(saveTokens).not.toHaveBeenCalled();
         await type($('#hof-tk-hof-primary'), '#123456');
-        expect(byText('button', 'Save styles').disabled).toBe(false);
+        expect(saveIsOff()).toBe(false);
     });
 
     it('shows the generated CSS and updates it as a token changes', async () => {
@@ -162,7 +189,7 @@ describe('Design tokens screen', () => {
         await click(byText('button', 'Reset to brand'));
         expect($('#hof-tk-hof-primary').value).toBe('#534AB7');
         expect(saveTokens).not.toHaveBeenCalled();
-        expect(byText('button', 'Save styles').disabled).toBe(false);
+        expect(saveIsOff()).toBe(false);
     });
 
     it('saves tokens, css, scope and facet, then goes clean', async () => {
@@ -178,17 +205,18 @@ describe('Design tokens screen', () => {
             scope: 'facet',
             facet: 'brand',
         });
-        expect(byText('button', 'Save styles').disabled).toBe(true);
+        expect(saveIsOff()).toBe(true);
         expect($('[role=status]').textContent).toContain('Saved');
     });
 
-    it('says so when saving fails and stays dirty', async () => {
+    it('raises an alert when saving fails and keeps the change', async () => {
         saveTokens.mockRejectedValue(new Error('403 Forbidden'));
         await mount();
         await type($('#hof-tk-hof-primary'), '#123456');
         await click(byText('button', 'Save styles'));
-        expect($('[role=status]').textContent).toContain('403 Forbidden');
-        expect(byText('button', 'Save styles').disabled).toBe(false);
+        expect($('[role=alert]').textContent).toContain('403 Forbidden');
+        expect($('[role=status]')).toBeNull();
+        expect(saveIsOff()).toBe(false);
     });
 
     it('copies the generated CSS', async () => {
@@ -200,9 +228,9 @@ describe('Design tokens screen', () => {
         expect($('[role=status]').textContent).toContain('copied');
     });
 
-    it('links the class reference and names the public filter', async () => {
+    it('links the docs and names the public filter', async () => {
         await mount();
-        expect($('a[href="https://hookedonfacets.com/docs/design-tokens/"]').textContent).toBe('Class reference');
+        expect($('a[href$="/wiki/Developer-Guide#design-tokens"]').textContent).toBe('Docs');
         expect($('.hof-lede').textContent).toContain('hof_public_css_tokens');
     });
 });

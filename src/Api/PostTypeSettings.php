@@ -4,7 +4,7 @@
  *
  * Reads every public post type with its item count and whether indexing is on;
  * saves the admin's choice. Turning one on queues a background index for that
- * type alone (never a full, truncating rebuild); turning one off removes only
+ * type alone (never a full rebuild); turning one off removes only
  * its rows.
  *
  * @package HookedOnFacets
@@ -80,7 +80,10 @@ final class PostTypeSettings {
     public function save( array $requested ): array {
         $registered = array_keys( self::registered() );
         $before     = Indexer::saved_post_types();
-        $after      = self::normalize( $requested, $registered );
+        // A type whose plugin is switched off right now isn't on the screen, so
+        // leaving it out of the request is not the admin turning it off.
+        $hidden     = array_diff( $before, $registered );
+        $after      = array_values( array_merge( self::normalize( $requested, $registered ), $hidden ) );
         [ $added, $removed ] = self::diff( $before, $after );
 
         // A second job would fight the first over one progress record, and
@@ -164,7 +167,7 @@ final class PostTypeSettings {
      *
      * @return array<string, object>
      */
-    private static function registered(): array {
+    public static function registered(): array {
         $types = (array) get_post_types( [ 'public' => true ], 'objects' );
         unset( $types['attachment'] );
         return $types;

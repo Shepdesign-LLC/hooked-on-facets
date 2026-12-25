@@ -118,6 +118,15 @@ final class Plugin {
             $c->make( \HookedOnFacets\Telemetry\Recorder::class )
         ) );
 
+        $this->bind( \HookedOnFacets\Index\ReferencedPosts::class, static fn( self $c ) => new \HookedOnFacets\Index\ReferencedPosts(
+            $c->make( Indexer::class )
+        ) );
+
+        $this->bind( \HookedOnFacets\Index\Cleanup::class, static fn( self $c ) => new \HookedOnFacets\Index\Cleanup(
+            $c->make( Indexer::class ),
+            $c->make( \HookedOnFacets\Index\ReferencedPosts::class )
+        ) );
+
         $this->bind( QueryHook::class, static fn( self $c ) => new QueryHook(
             $c->make( \HookedOnFacets\Filter\Resolver::class ),
             $c->make( \HookedOnFacets\Telemetry\Recorder::class )
@@ -186,6 +195,8 @@ final class Plugin {
         return [
             \HookedOnFacets\Telemetry\Recorder::class,
             Indexer::class,
+            \HookedOnFacets\Index\ReferencedPosts::class,
+            \HookedOnFacets\Index\Cleanup::class,
             QueryHook::class,
             \HookedOnFacets\Api\RestController::class,
             \HookedOnFacets\Admin\MenuRegistrar::class,
@@ -200,7 +211,7 @@ final class Plugin {
             \HookedOnFacets\Integrations\Bricks::class,
             \HookedOnFacets\Integrations\Breakdance::class,
             \HookedOnFacets\Integrations\Divi::class,
-            \HookedOnFacets\Cli\Commands::class,
+            \HookedOnFacets\Cli\CommandRegistrar::class,
         ];
     }
 }

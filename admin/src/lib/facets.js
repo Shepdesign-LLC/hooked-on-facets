@@ -1,6 +1,9 @@
 // Pure helpers for presenting facets: labels, post-type resolution and the
 // grouping the Facets list renders. Kept free of React so they unit-test.
 
+import { VIEW_DISPLAYS } from '../validation.js';
+import { isAvailable, typeDef } from './sources.js';
+
 // Short names for the Type chip. Slugs are the stored `display` values.
 export const DISPLAY_LABELS = {
     checkbox: 'Checkbox',
@@ -67,6 +70,35 @@ export function postTypeOf(facet, stats) {
     return facet?.post_type || stats?.facets?.[facet?.name]?.post_type || '';
 }
 
+// What a post type is called. The index names the ones it covers, the page the
+// others, which are switched off.
+export const postTypeLabel = (slug, stats) =>
+    stats?.post_types?.find((p) => p.slug === slug)?.label || stats?.type_names?.[slug] || '';
+
+// The post type that all values of a facet come from, '' when it has no values
+// or finds them in every type.
+const readsFrom = (facet, stats) =>
+    (isEverywhere(facet) || VIEW_DISPLAYS.has(facet?.display) ? '' : postTypeOf(facet, stats));
+
+/**
+ * The post type that is switched off in Settings and leaves this facet without
+ * values, else ''. One whose plugin is gone has no switch there.
+ */
+export function switchedOff(facet, stats) {
+    const slug = readsFrom(facet, stats);
+    const off = stats?.type_names?.[slug]
+        && !stats.post_types.some((p) => p.slug === slug)
+        && !stats.facets?.[facet.name]?.rows;
+    return off ? slug : '';
+}
+
+/**
+ * The facets that stop working once this post type is off. `last`: no other
+ * type stays on, so a search has nothing left to find either.
+ */
+export const lostWithout = (slug, facets, stats, last) =>
+    facets.filter((f) => (isEverywhere(f) ? last : readsFrom(f, stats) === slug));
+
 const titleCase = (slug) =>
     String(slug || '')
         .replace(/[_-]+/g, ' ')
@@ -114,7 +146,7 @@ export function groupFacets(facets, stats) {
         byType.get(slug).push(entry);
     });
 
-    const labelFor = (slug) => types.get(slug)?.label || (slug ? titleCase(slug) : 'Other');
+    const labelFor = (slug) => postTypeLabel(slug, stats) || (slug ? titleCase(slug) : 'Other');
 
     const slugs = [...byType.keys()];
     const middle = slugs
@@ -149,10 +181,18 @@ export function groupFacets(facets, stats) {
     return groups;
 }
 
-// Row status for the pill. Facets the index hasn't seen yet (new, unsaved)
-// read as not indexed.
-export function facetStatus(facet, stats) {
-    return stats?.facets?.[facet?.name]?.status || 'pending';
+// Row status for the pill. A type this site can't show comes first: such a facet
+// is on no page, whatever the index holds. The index only knows saved facets
+// with a source, so the others are told apart here, and it doesn't say that a
+// post type is switched off. `savedNames`: the slugs on the site; leave it out
+// where every facet shown is one of them.
+export function facetStatus(facet, stats, savedNames = null, available = null) {
+    if (!isAvailable(facet?.display, available)) return typeDef(facet?.display)?.pro ? 'pro' : 'unavailable';
+    if (!facet?.name || (!VIEW_DISPLAYS.has(facet.display) && !facet.source)) return 'draft';
+    if (savedNames && !savedNames.includes(facet.name)) return 'unsaved';
+    if (VIEW_DISPLAYS.has(facet.display)) return 'ready';
+    if (switchedOff(facet, stats)) return 'off';
+    return stats?.facets?.[facet.name]?.status || 'pending';
 }
 
 // Distinct-value count, or null when the number isn't meaningful.
@@ -163,36 +203,45 @@ export function facetValues(facet, stats) {
 }
 
 /**
- * Turn integration suggestions into at most `limit` entries the "Found in
- * your content" strip can show, skipping anything that already has a facet.
+ * Suggestions the list doesn't cover yet. A facet that reads the same source
+ * covers one, whatever it is called; so does a facet that has its slug.
  */
-export function pickSuggestions(suggestions, facets, stats, limit = 3) {
-    const taken = new Set((facets || []).map((f) => f.name));
-    const types = new Map((stats?.post_types || []).map((p) => [p.slug, p.label]));
-    const seen = new Set();
-    const out = [];
-    for (const facet of suggestions || []) {
-        if (!facet?.name || taken.has(facet.name) || seen.has(facet.name)) continue;
-        seen.add(facet.name);
-        const pt = facet.post_type ? types.get(facet.post_type) || titleCase(facet.post_type) : '';
-        out.push({ facet, prefix: pt, label: facet.label || facet.name, display: displayLabel(facet.display) });
-        if (out.length === limit) break;
-    }
-    return out;
+export function netNewSuggestions(suggestions, facets) {
+    const reads = (f) => (f.source ? `${f.kind || 'taxonomy'}:${f.source}` : '');
+    const names = new Set((facets || []).map((f) => f.name));
+    const sources = new Set((facets || []).map(reads).filter(Boolean));
+    return (suggestions || []).filter((f) => {
+        if (!f?.name || names.has(f.name) || sources.has(reads(f))) return false;
+        names.add(f.name);
+        if (reads(f)) sources.add(reads(f));
+        return true;
+    });
 }
 
 /**
- * Merge per-facet settings patches (keyed by facet name) into a facet list.
- * Merges, never replaces: a caller that owns only some keys (the Playground
- * owns the deck knobs) must not wipe the rest — match mode, button style,
- * a Visual DNA target.
- *
- * @param {object[]} facets
- * @param {Record<string, object>} patches
- * @returns {object[]}
+ * At most `limit` entries for the "Found in your content" strip. None for a post
+ * type that is switched off, because such a facet would have no values.
  */
-export function mergeSettings(facets, patches) {
-    return facets.map((f) =>
-        patches[f.name] ? { ...f, settings: { ...(f.settings || {}), ...patches[f.name] } } : f
-    );
+export function pickSuggestions(suggestions, facets, stats, limit = 3) {
+    const working = netNewSuggestions(suggestions, facets).filter((f) => !switchedOff(f, stats));
+    return working.slice(0, limit).map((facet) => ({
+        facet,
+        prefix: facet.post_type ? postTypeLabel(facet.post_type, stats) || titleCase(facet.post_type) : '',
+        label: facet.label || facet.name,
+        display: displayLabel(facet.display),
+    }));
+}
+
+/**
+ * What a save changes on the site, in words: "2 facets changed, 1 deleted".
+ *
+ * @param {{ edited: object[], added: object[], deleted: object[], moved: boolean }} changes
+ */
+export function describeChanges({ edited, added, deleted, moved }) {
+    const counts = [[edited, 'changed'], [added, 'added'], [deleted, 'deleted']].filter(([list]) => list.length > 0);
+    const noun = counts[0]?.[0].length === 1 ? 'facet ' : 'facets ';
+    return [
+        ...counts.map(([list, what], i) => `${list.length} ${i === 0 ? noun : ''}${what}`),
+        ...(moved ? ['new order'] : []),
+    ].join(', ');
 }

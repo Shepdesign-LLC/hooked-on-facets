@@ -45,12 +45,12 @@ namespace HookedOnFacets\Integrations;
 
 use HookedOnFacets\Contracts\Bootable;
 use HookedOnFacets\Filter\IdResolver;
-use HookedOnFacets\Filter\Resolver;
 use HookedOnFacets\Telemetry\LoopHookRecorder;
 
 defined( 'ABSPATH' ) || exit;
 
 final class Breakdance implements Bootable {
+    use FiltersLoops;
 
     public function __construct(
         private readonly IdResolver $resolver,
@@ -62,6 +62,32 @@ final class Breakdance implements Bootable {
         // bare function definition (no side effects), only ever invoked from
         // a Breakdance Array Query, so it's safe to define unconditionally.
         require_once HOF_PLUGIN_DIR . 'integrations/breakdance/helpers.php';
+
+        add_filter( 'do_shortcode_tag', [ $this, 'explain_empty_facet' ], 10, 3 );
+    }
+
+    /**
+     * Say why a facet is empty while Breakdance draws its editor. Placement is
+     * the [hof_facet] shortcode, so its output is where that can go.
+     *
+     * @param mixed                        $output What the shortcode printed.
+     * @param array<string, string>|string $atts   '' when it has none.
+     * @return mixed
+     */
+    public function explain_empty_facet( $output, string $tag, $atts ) {
+        if ( $tag !== 'hof_facet' || ! is_string( $output ) || ! EmptyFacet::shows_nothing( $output ) || ! $this->is_builder_preview() ) {
+            return $output;
+        }
+        return EmptyFacet::notice( sanitize_key( (string) ( ( (array) $atts )['name'] ?? '' ) ) );
+    }
+
+    /**
+     * Breakdance draws an element in its editor with this background request.
+     * Anybody can send one, so the message is only for people who may edit.
+     */
+    private function is_builder_preview(): bool {
+        // phpcs:ignore WordPress.Security.NonceVerification.Missing -- read-only: decides between a message and nothing.
+        return ( $_POST['action'] ?? '' ) === 'breakdance_server_side_render' && current_user_can( 'edit_posts' );
     }
 
     /**
@@ -70,39 +96,12 @@ final class Breakdance implements Bootable {
      *
      * The Array Query's return value *is* the full query, so the user passes
      * their base args (post type, ordering, per-page) and we layer post__in
-     * on top — HOF wins on post__in when filters are active.
+     * on top. A list of products they gave the loop is narrowed, not replaced.
      *
      * @param array<string, mixed> $base_args The loop's own WP_Query args.
      * @return array<string, mixed>
      */
     public function query_args( array $base_args = [] ): array {
-        $filter_state = Resolver::parse_request_filters();
-        if ( empty( $filter_state ) ) {
-            return $base_args; // No ?hof[*] params → loop runs its normal query.
-        }
-
-        $ids = $this->resolver->resolve_ids( $filter_state );
-        if ( $ids === null ) {
-            return $base_args; // No recognized facet → leave the loop alone.
-        }
-
-        // [0] is the canonical "no results" sentinel for post__in — matches
-        // QueryHook and the Elementor / Bricks bridges on the same case.
-        $base_args['post__in'] = ! empty( $ids ) ? $ids : [ 0 ];
-
-        $this->recorder?->record_loop_hook( 'breakdance:' . $this->guess_post_type( $base_args ) );
-
-        return $base_args;
-    }
-
-    /**
-     * @param array<string, mixed> $args
-     */
-    private function guess_post_type( array $args ): string {
-        $pt = $args['post_type'] ?? '';
-        if ( is_array( $pt ) ) {
-            $pt = $pt[0] ?? '';
-        }
-        return is_string( $pt ) && $pt !== '' ? $pt : 'unknown';
+        return $this->narrow( 'breakdance', $base_args );
     }
 }

@@ -5,12 +5,24 @@ on its own — it paginates whatever the other facets resolved.
 
 ## what it is
 
-A `« 1 2 … N »` nav. It computes total pages from the active HOF filter result
-(or the main query's `found_posts` when no filters are applied), reads the
-current page, and renders numbered links with optional first/last and prev/next
-controls. Each link preserves every other URL param.
+A `« 1 2 … N »` nav with optional first/last and prev/next controls. It turns the
+pages of the list that follows the filters, and has as many as that list:
 
-When there's only one page (or no results), the nav renders nothing.
+- On a page that is a list itself, such as the shop, a category or a search, that
+  list.
+- On any other page, a Query Loop block, a Product Collection block or
+  WooCommerce's `[products paginate="true"]`. If there are several, it is the first
+  one with more than one page that shows what the facets on the page are about:
+  products, not the news next to them. Within the page, the facet can stand above
+  or below the list. In a theme template or a sidebar, place it below the page's
+  content.
+- A list made in a page builder or with custom code, if it reads WordPress's own
+  page number. Here the facet needs to know how many items the list shows per
+  page: see `per_page`.
+
+Each link preserves every other URL param. When there's only one page (or no
+results), the nav is hidden. It comes back when a filter is taken off and the list
+gets longer.
 
 ## when to use it
 
@@ -45,7 +57,7 @@ The display slug is `pagination`. It's a view facet — no `source`.
 
 | Field | Values | Default | What |
 |---|---|---|---|
-| `settings.per_page` | int > 0 | WP `posts_per_page` | Items per page; falls back to the site's `posts_per_page` when unset or zero |
+| `settings.per_page` | int > 0 | WP `posts_per_page` | How many items a list made in a page builder or with custom code shows per page. Only used to work out how many pages it has. It doesn't change the list, and the shop, blocks and shortcodes have their own number |
 | `settings.neighbors` | int 0–5 | `2` | How many page numbers to show on each side of the current page |
 | `settings.show_first_last` | bool | `true` | Show the « first / » last controls |
 | `settings.show_prev_next` | bool | `true` | Show the ‹ prev / › next controls |
@@ -62,23 +74,28 @@ The display slug is `pagination`. It's a view facet — no `source`.
 | ‹ / › | Previous / next page (when `show_prev_next`) |
 | « / » | First / last page (when `show_first_last`) |
 
-With JavaScript on, clicks are intercepted, the URL is `pushState`'d, and the
-results re-fetch in place. The links are real `href`s, so they work without JS.
+Where the list can be updated in place (see
+[Getting Started](Getting-Started)), clicks are intercepted, the URL is
+`pushState`'d, and the results re-fetch in place. Everywhere else the link opens
+the page. The links are real `href`s, so they work without JS.
+
+Picking a filter always leads back to the first page.
 
 ## URL state
 
-Pagination uses WordPress's own paging, not a `?hof[...]` param. The links are
-built with `get_pagenum_link()`, which respects the permalink structure —
-`/shop/page/2/` with pretty permalinks, or `?paged=2` otherwise — and preserves
-every other current query arg (including your active `?hof[...]` filters). The
-renderer reads the current page from the `paged` query var.
+Pagination uses the paging the list has anyway, not a `?hof[...]` param, so its
+links and the list's own page numbers lead to the same addresses:
 
 ```text
-/shop/page/2/        (pretty permalinks)
-?paged=2             (plain permalinks)
+/shop/page/2/                  (the page's own list, pretty permalinks)
+?paged=2                       (the page's own list, plain permalinks)
+/boots/?query-21-page=2        (a Query Loop or Product Collection block)
+/boots/?product-page=2         ([products paginate="true"])
 ```
 
-(Source: `pagination_url()` and `render_pagination()` in
+Every other current query arg stays, including your active `?hof[...]` filters.
+
+(Source: `pagination_url()`, `turned_list()` and `render_pagination()` in
 `src/Facets/Renderer.php`.)
 
 ## theming

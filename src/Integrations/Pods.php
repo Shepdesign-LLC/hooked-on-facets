@@ -5,13 +5,12 @@
  * A suggestion provider mirroring the ACF integration: it inspects the fields
  * defined on the site's post-type Pods and proposes facet configs.
  *
- * Storage caveat — Pods can store a field either in postmeta or in its own
+ * Storage caveat: Pods can store a field either in postmeta or in its own
  * tables (the per-Pod "table" storage, or wp_podsrel for relationships). This
- * provider only knows how to index postmeta, so every suggestion is gated by
- * the same meta_in_use() check the ACF provider uses: a field whose values
- * live in a Pods table (rather than postmeta) simply carries no matching
- * postmeta and is silently skipped. That keeps suggestions honest without this
- * code having to model every Pods storage backend.
+ * provider only knows how to index postmeta, so every suggestion is meta-kind,
+ * a relationship to terms too. A field whose values live in a Pods table has no
+ * matching postmeta and is skipped, without this code having to model every
+ * Pods storage backend.
  *
  * Field type → facet display:
  *   text, paragraph, email, website, phone, slug → search
@@ -48,9 +47,8 @@ final class Pods {
     /**
      * Suggest facet configs for the site's Pods fields.
      *
-     * Existing facets keyed by `name` are skipped so the result is net-new
-     * only. Each suggested field's meta key must already be in use on at least
-     * one post.
+     * Only what the site has no facet for yet, and only fields somebody has
+     * filled in (see Suggestions).
      *
      * @param array<int, array<string, mixed>> $existing Currently configured facets.
      * @return array<int, array<string, mixed>>
@@ -60,39 +58,21 @@ final class Pods {
             return [];
         }
 
-        $taken = array_fill_keys(
-            array_filter( array_map(
-                static fn( $f ) => is_array( $f ) ? (string) ( $f['name'] ?? '' ) : '',
-                $existing
-            ) ),
-            true
-        );
-
-        $out  = [];
-        $seen = [];
+        $suggestions = new Suggestions( $existing );
         foreach ( $this->all_fields() as $field ) {
-            $cfg = $this->map_field( is_array( $field ) ? $field : [] );
-            if ( $cfg === null ) {
-                continue;
+            $cfg = $this->map_field( $field );
+            if ( $cfg !== null ) {
+                $suggestions->add_field( $cfg );
             }
-            if ( isset( $taken[ $cfg['name'] ] ) || isset( $seen[ $cfg['name'] ] ) ) {
-                continue;
-            }
-            // Every Pods suggestion is a meta-kind facet (a 'term'-resolved
-            // pick still reads its IDs from postmeta), so the data check is
-            // always the postmeta key.
-            if ( ! $this->meta_in_use( (string) $cfg['source'] ) ) {
-                continue;
-            }
-            $seen[ $cfg['name'] ] = true;
-            $out[] = $cfg;
         }
 
-        return $out;
+        return $suggestions->all();
     }
 
     /**
-     * Flatten every field across every post-type Pod.
+     * Flatten every field across every post-type Pod. Older versions of Pods
+     * describe a Pod and its fields in arrays, newer ones in objects that can
+     * be read like one.
      *
      * @return array<int, array<string, mixed>>
      */
@@ -102,18 +82,18 @@ final class Pods {
             return [];
         }
 
-        $fields = [];
-        foreach ( (array) $api->load_pods( [ 'type' => [ 'post_type' ] ] ) as $pod ) {
-            $pod_fields = is_array( $pod ) ? ( $pod['fields'] ?? [] ) : [];
-            foreach ( (array) $pod_fields as $name => $field ) {
-                if ( ! is_array( $field ) ) {
-                    continue;
-                }
-                // Pods keys fields by name; fall back to the array key.
-                if ( ! isset( $field['name'] ) && is_string( $name ) ) {
-                    $field['name'] = $name;
-                }
-                $fields[] = $field;
+        $readable = static fn( $item ): bool => is_array( $item ) || $item instanceof \ArrayAccess;
+        $fields   = [];
+        foreach ( array_filter( (array) $api->load_pods( [ 'type' => [ 'post_type' ] ] ), $readable ) as $pod ) {
+            foreach ( array_filter( (array) ( $pod['fields'] ?? [] ), $readable ) as $name => $field ) {
+                $fields[] = [
+                    // Pods keys fields by name; fall back to the array key.
+                    'name'        => $field['name'] ?? ( is_string( $name ) ? $name : '' ),
+                    'label'       => $field['label'] ?? '',
+                    'type'        => $field['type'] ?? '',
+                    'pick_object' => $field['pick_object'] ?? null,
+                    'options'     => $field['options'] ?? [],
+                ];
             }
         }
         return $fields;
@@ -224,14 +204,5 @@ final class Pods {
             default:
                 return null;
         }
-    }
-
-    private function meta_in_use( string $meta_key ): bool {
-        global $wpdb;
-        $hit = $wpdb->get_var( $wpdb->prepare(
-            "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key = %s LIMIT 1",
-            $meta_key
-        ) );
-        return $hit !== null;
     }
 }

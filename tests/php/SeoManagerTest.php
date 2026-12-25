@@ -11,6 +11,7 @@ use Brain\Monkey;
 use Brain\Monkey\Functions;
 use HookedOnFacets\Routing\SlugMapperInterface;
 use HookedOnFacets\Routing\UrlCodec;
+use HookedOnFacets\Routing\FilterState;
 use HookedOnFacets\Seo\SeoManager;
 use PHPUnit\Framework\TestCase;
 
@@ -25,10 +26,19 @@ final class SeoManagerTest extends TestCase {
         Monkey\setUp();
         // wp_parse_url is a thin wrapper around parse_url for these inputs.
         Functions\when( 'wp_parse_url' )->alias( static fn( $url ) => parse_url( (string) $url ) );
+        // The index calls everything by its slug with a capital: "red" is "Red".
+        $wpdb         = \Mockery::mock();
+        $wpdb->prefix = 'wp_';
+        $wpdb->shouldReceive( 'prepare' )->andReturnUsing( static fn( $sql, $args ) => array_slice( $args, 2 ) );
+        $wpdb->shouldReceive( 'get_results' )->andReturnUsing( static fn( $values ) => array_map(
+            static fn( $v ) => [ 'facet_value' => $v, 'display' => ucfirst( $v ) ],
+            array_values( array_intersect( $values, [ 'acme', 'red', 'blue', 'sale' ] ) )
+        ) );
+        $GLOBALS['wpdb'] = $wpdb;
     }
 
     protected function tearDown(): void {
-        unset( $_SERVER['HTTP_HOST'], $_SERVER['REQUEST_URI'], $_SERVER['REQUEST_METHOD'] );
+        unset( $_SERVER['HTTP_HOST'], $_SERVER['REQUEST_URI'], $_SERVER['REQUEST_METHOD'], $GLOBALS['wpdb'] );
         Monkey\tearDown();
         parent::tearDown();
     }
@@ -128,6 +138,28 @@ final class SeoManagerTest extends TestCase {
         self::assertTrue( $seo->should_noindex( [ 'a' => [ '1' ], 'b' => [ '2' ], 'c' => [ '3' ] ] ) );
     }
 
+    // ── title suffix ─────────────────────────────────────────────────────────
+
+    public function test_the_title_suffix_can_be_turned_off(): void {
+        Functions\when( 'is_admin' )->justReturn( false );
+        Functions\when( 'is_404' )->justReturn( false );
+        Functions\when( 'sanitize_text_field' )->returnArg();
+        Functions\when( 'sanitize_key' )->returnArg();
+        Functions\when( 'wp_unslash' )->returnArg();
+        FilterState::reset();
+        $_GET   = [ 'hof' => [ 'color' => [ 'red' ] ] ];
+        $facets = [ [ 'name' => 'color', 'label' => 'Color', 'kind' => 'taxonomy', 'source' => 'pa_color' ] ];
+
+        $this->withOptions( [ 'title_suffix' => true ], $facets );
+        self::assertSame( 'Shop · Color: Red', ( new SeoManager() )->filter_title_parts( [ 'title' => 'Shop' ] )['title'] );
+
+        $this->withOptions( [ 'title_suffix' => false ], $facets );
+        self::assertSame( 'Shop', ( new SeoManager() )->filter_title_parts( [ 'title' => 'Shop' ] )['title'] );
+
+        $_GET = [];
+        FilterState::reset();
+    }
+
     // ── filters_summary ──────────────────────────────────────────────────────
 
     public function test_summary_uses_facet_labels(): void {
@@ -139,11 +171,11 @@ final class SeoManagerTest extends TestCase {
 
         $out = $seo->filters_summary( [ 'brand' => [ 'acme' ], 'color' => [ 'red', 'blue' ] ] );
 
-        self::assertSame( 'Brand: acme, Colour: red, blue', $out );
+        self::assertSame( 'Brand: Acme, Colour: Red, Blue', $out, 'Names, not slugs.' );
     }
 
     public function test_summary_falls_back_to_name_and_renders_range(): void {
-        $this->withOptions(); // no facet defs → fall back to the key name
+        $this->withOptions( [], [ [ 'name' => 'price', 'display' => 'range' ] ] );
         $seo = new SeoManager();
 
         self::assertSame( 'price: 10–50', $seo->filters_summary( [ 'price' => [ 'min' => '10', 'max' => '50' ] ] ) );
@@ -152,10 +184,23 @@ final class SeoManagerTest extends TestCase {
     }
 
     public function test_summary_skips_reserved_keys(): void {
-        $this->withOptions();
+        $this->withOptions( [], [ [ 'name' => 'tag', 'label' => 'Tag' ] ] );
         $seo = new SeoManager();
 
-        self::assertSame( 'tag: sale', $seo->filters_summary( [ 'tag' => 'sale', '_bin_ids' => [ 1, 2 ] ] ) );
+        self::assertSame( 'Tag: Sale', $seo->filters_summary( [ 'tag' => 'sale', '_bin_ids' => [ 1, 2 ] ] ) );
+    }
+
+    public function test_a_link_cannot_put_words_in_the_title(): void {
+        $this->withOptions( [], [ [ 'name' => 'tag', 'label' => 'Tag' ] ] );
+
+        self::assertSame( '', ( new SeoManager() )->filters_summary( [ 'cheap_pills' => [ 'example.test' ] ] ) );
+        self::assertSame( '', ( new SeoManager() )->filters_summary( [ 'tag' => [ 'Cheap pills at example.test' ] ] ), 'No item has this value.' );
+    }
+
+    public function test_summary_shows_a_search_as_typed(): void {
+        $this->withOptions( [], [ [ 'name' => 'q', 'label' => 'Search', 'display' => 'search' ] ] );
+
+        self::assertSame( 'Search: red boots', ( new SeoManager() )->filters_summary( [ 'q' => 'red boots' ] ) );
     }
 
     // ── pretty canonical + redirects ────────────────────────────────────────
@@ -245,6 +290,12 @@ final class SeoManagerTest extends TestCase {
         );
 
         self::assertSame( 'https://shop.test/shop/filter/brand/nike/page/3/', $out );
+
+        // A translation can have another word for "page".
+        $GLOBALS['wp_rewrite'] = (object) [ 'pagination_base' => 'seite' ];
+        $translated = $seo->pretty_url_for( 'https://shop.test/shop/seite/3/?hof%5Bbrand%5D%5B%5D=nike', [ 'brand' => [ 'nike' ] ], $this->prettyCodec() );
+        unset( $GLOBALS['wp_rewrite'] );
+        self::assertSame( 'https://shop.test/shop/filter/brand/nike/seite/3/', $translated );
     }
 
     public function test_redirect_target_legacy_to_pretty(): void {
@@ -352,23 +403,15 @@ final class SeoManagerTest extends TestCase {
         self::assertSame( 'https://shop.test/shop/?hof%5Bbrand%5D%5B%5D=nike', $method->invoke( $seo ) );
     }
 
-    public function test_redirect_target_double_encoded_slug_fixed_point(): void {
+    /** Version 2.0.0 encoded a name in another script twice. Those addresses are in search engines and bookmarks. */
+    public function test_an_address_that_was_encoded_twice_forwards_to_the_one_people_can_read(): void {
         $this->withOptions();
         $this->withTrailingSlashit();
-        $seo = new SeoManager();
+        $seo    = new SeoManager();
+        $target = fn( string $path ): string => $seo->redirect_target( "https://shop.test/shop/filter/city/{$path}/", [ 'city' => [ '%d0%bf' ] ], $this->prettyCodec() );
 
-        // 'city' maps '%d0%bf' to itself (see prettyCodec()) — encode()
-        // rawurlencodes it into the path segment '%25d0%25bf'. Re-decoding
-        // that once (redirect_target()'s loop-guard normalizer) must land
-        // back on the same string the request carried, or the codec's
-        // encode/decode pair isn't actually a fixed point for double-encoded
-        // values and this 301 layer would loop forever on such a URL.
-        $target = $seo->redirect_target(
-            'https://shop.test/shop/filter/city/%25d0%25bf/',
-            [ 'city' => [ '%d0%bf' ] ],
-            $this->prettyCodec()
-        );
-
-        self::assertSame( '', $target );
+        self::assertSame( 'https://shop.test/shop/filter/city/%D0%BF/', $target( '%25d0%25bf' ) );
+        self::assertSame( '', $target( '%D0%BF' ), 'And from there nowhere else.' );
+        self::assertSame( '', $target( '%d0%bf' ), 'The way WordPress writes its own addresses is just as good.' );
     }
 }

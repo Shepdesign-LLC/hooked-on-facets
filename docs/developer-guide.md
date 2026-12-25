@@ -9,7 +9,7 @@ Everything for the people who hook things.
 
 | Page | What |
 |---|---|
-| [Architecture](Architecture) | The stack, directory layout, dev env |
+| [Architecture](Architecture) | The data path, the index and the code layout |
 | `PHP API` *(coming)* | Public classes and methods |
 | `JavaScript API` *(coming)* | Frontend hooks, signal subscriptions |
 | `REST API` *(coming)* | Endpoint reference |
@@ -20,7 +20,7 @@ Everything for the people who hook things.
 
 ### local setup
 
-See [Architecture → Dev Environment](Architecture#dev-environment).
+See [Contributing → quick setup](Contributing#quick-setup).
 
 ### running tests
 
@@ -38,28 +38,44 @@ npm run test
 - **JS/TS:** ESLint + Prettier, config in repo
 - **Commit format:** Conventional Commits (`feat:`, `fix:`, `chore:`, etc.)
 
-### running the indexer manually
+## wp-cli commands
 
-```bash
-wp hof reindex --url=demo.test
-```
+| Command | What it does |
+|---|---|
+| `wp hof reindex` | Rebuilds the whole index and shows how far it is |
+| `wp hof reindex --post=<id>` | Reindexes one item |
+| `wp hof status` | Says how many rows and items the index holds, for each facet too, and whether a rebuild is due |
+| `wp hof facets` | Lists your saved facets with their source and type |
+
+`status` and `facets` print a table, or JSON with `--format=json`. On a multisite network, `--url=<address>` says which site you mean.
 
 ## debugging
 
-HOF honors the standard WordPress debug constants. Set `WP_DEBUG` (and `SCRIPT_DEBUG` for unminified assets) in `wp-config.php` to surface PHP notices and load readable frontend bundles. The **Indexer** admin screen reports index stats (rows, objects, per-facet breakdown), which `wp hof status` also prints from the CLI.
+HOF honors the standard WordPress debug constants. Set `WP_DEBUG` (and `SCRIPT_DEBUG` for unminified assets) in `wp-config.php` to surface PHP notices and load readable frontend bundles. The **Indexer** admin screen reports index stats (rows, objects, per-facet breakdown), which `wp hof status` also prints from the CLI, with whether a rebuild is due and what stopped the last one.
+
+## filters for lists and indexing
+
+| Filter | Arguments | What it decides |
+|---|---|---|
+| `hof_filter_loop` | `$follows, $query_vars, $block` | Whether one list on a page follows the filters. See [Page Builders](Page-Builders) |
+| `hof_reindex_run_seconds` | `$seconds` (default 10) | How long one background run keeps indexing before it schedules the next. Lower it on a host that stops requests early |
 
 ## design tokens
 
-HOF's CSS uses CSS custom properties exclusively. Want to retheme everything? Override the variables on `:root` or scope to your container, edit them in the **Styles** admin screen, or filter them in PHP via `hof_public_css_tokens`.
+The facets take their colors, corners and type from CSS variables. Change them on the **Styles** admin screen, in PHP with the `hof_public_css_tokens` filter, or in your theme's CSS:
 
 ```css
-:root {
-  --hof-color-hook: #534AB7;
-  --hof-color-facet: #D85A30;
-  --hof-radius: 8px;
-  /* ...override what you want */
+body .hof-facet,
+body .hof-results,
+body .hof-active-filters {
+  --hof-primary: #1F6F54;
+  --hof-radius-sm: 2px;
 }
 ```
+
+Set them on these three classes, not on `:root`: the plugin sets its own values there, and those win over anything a facet inherits. The Styles screen lists every variable next to its field.
+
+On a dark page, facets that could not be read switch to light text and dark fields by themselves. Colors that can be read stay as they are. To decide it yourself, put `data-hof-theme="light"` or `data-hof-theme="dark"` on an element around the facets, such as `<body>`.
 
 ## getting help
 

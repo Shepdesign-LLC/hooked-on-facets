@@ -19,6 +19,7 @@ declare(strict_types=1);
 namespace HookedOnFacets\Integrations\Bricks;
 
 use HookedOnFacets\Facets\Renderer;
+use HookedOnFacets\Integrations\EmptyFacet;
 use HookedOnFacets\Plugin;
 
 defined( 'ABSPATH' ) || exit;
@@ -63,7 +64,7 @@ final class FacetElement extends \Bricks\Element {
             'label'       => esc_html__( 'Facet slug', 'hooked-on-facets' ),
             'type'        => 'text',
             'placeholder' => 'price',
-            'description' => esc_html__( 'The "Slug" of a facet you created in the HOF admin.', 'hooked-on-facets' ),
+            'description' => esc_html__( 'The slug of a saved facet, from the Facets screen.', 'hooked-on-facets' ),
         ];
     }
 
@@ -71,21 +72,20 @@ final class FacetElement extends \Bricks\Element {
         $settings = is_array( $this->settings ) ? $this->settings : [];
         $raw_name = $settings['facet_name'] ?? '';
         $name     = sanitize_key( (string) $raw_name );
+        $html     = $name === '' ? '' : Plugin::instance()->make( Renderer::class )->render( $name );
 
-        if ( $name === '' ) {
-            // Show a hint inside the Bricks builder; on the live site this
-            // surface is empty (nothing to render).
-            if ( $this->is_builder_context() ) {
-                printf(
-                    '<p style="padding:12px;border:1px dashed #c3c4c7;color:#646970;">%s</p>',
-                    esc_html__( 'Set a facet slug in the element panel to preview.', 'hooked-on-facets' )
-                );
-            }
+        // Say why inside the Bricks builder; on the live site an empty facet
+        // stays empty.
+        if ( EmptyFacet::shows_nothing( $html ) && $this->is_builder_context() ) {
+            $html = EmptyFacet::notice( $name );
+        }
+        if ( $html === '' ) {
             return;
         }
 
-        // Renderer escapes internally.
-        echo Plugin::instance()->make( Renderer::class )->render( $name ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+        // The wrapper carries the ID, classes and spacing set in Bricks.
+        // Renderer, EmptyFacet and render_attributes() escape internally.
+        echo "<div {$this->render_attributes( '_root' )}>{$html}</div>"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
     }
 
     private function is_builder_context(): bool {

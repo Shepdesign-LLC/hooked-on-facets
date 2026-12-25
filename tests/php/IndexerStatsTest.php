@@ -26,6 +26,7 @@ final class IndexerStatsTest extends TestCase {
         parent::setUp();
         Monkey\setUp();
         Functions\when( 'sanitize_key' )->alias( static fn( $k ) => strtolower( preg_replace( '/[^a-zA-Z0-9_\-]/', '', (string) $k ) ) );
+        Functions\when( 'wp_json_encode' )->alias( static fn( $data ) => json_encode( $data ) );
     }
 
     protected function tearDown(): void {
@@ -85,14 +86,23 @@ final class IndexerStatsTest extends TestCase {
     // ── status_for ───────────────────────────────────────────────────────
 
     public function test_status_is_indexing_for_every_facet_while_a_job_runs(): void {
-        self::assertSame( 'indexing', IndexerStats::status_for( 0, true ) );
-        self::assertSame( 'indexing', IndexerStats::status_for( 120, true ) );
+        foreach ( [ 'current', 'stale', 'unknown' ] as $built ) {
+            self::assertSame( 'indexing', IndexerStats::status_for( 0, true, $built ) );
+            self::assertSame( 'indexing', IndexerStats::status_for( 120, true, $built ) );
+        }
     }
 
-    public function test_status_is_indexed_with_rows_and_pending_without(): void {
-        self::assertSame( 'indexed', IndexerStats::status_for( 1, false ) );
-        self::assertSame( 'pending', IndexerStats::status_for( 0, false ) );
-        self::assertSame( 'indexed', IndexerStats::status_for( 0, false, false ), 'View facets own no index rows.' );
+    public function test_status_separates_out_of_date_from_never_built_from_empty(): void {
+        self::assertSame( 'indexed', IndexerStats::status_for( 1, false, 'current' ) );
+        self::assertSame( 'stale', IndexerStats::status_for( 1, false, 'stale' ), 'It has rows, from the old source.' );
+        self::assertSame( 'pending', IndexerStats::status_for( 0, false, 'stale' ), 'It has never been built.' );
+        self::assertSame( 'empty', IndexerStats::status_for( 0, false, 'current' ), 'It was built and nothing has a value.' );
+        self::assertSame( 'pending', IndexerStats::status_for( 0, false, 'unknown' ) );
+        self::assertSame( 'indexed', IndexerStats::status_for( 1, false, 'unknown' ) );
+    }
+
+    public function test_view_facets_own_no_rows_and_read_as_indexed(): void {
+        self::assertSame( 'indexed', IndexerStats::status_for( 0, false, null ) );
     }
 
     // ── snapshot ─────────────────────────────────────────────────────────
@@ -115,6 +125,7 @@ final class IndexerStatsTest extends TestCase {
         $wpdb->posts  = 'wp_posts';
         $wpdb->shouldReceive( 'prepare' )->andReturnUsing( static fn( $sql, $args ) => $sql );
         $wpdb->shouldReceive( 'get_row' )->andReturn( [ 'rows_n' => '0', 'objects_n' => '0' ] );
+        $wpdb->shouldReceive( 'get_var' )->andReturn( '9' );
         $wpdb->shouldReceive( 'get_results' )->andReturn( [] );
         $GLOBALS['wpdb'] = $wpdb;
 
@@ -142,6 +153,7 @@ final class IndexerStatsTest extends TestCase {
         $wpdb->posts  = 'wp_posts';
         $wpdb->shouldReceive( 'prepare' )->andReturnUsing( static fn( $sql, $args ) => $sql );
         $wpdb->shouldReceive( 'get_row' )->andReturn( [ 'rows_n' => '14206', 'objects_n' => '1596' ] );
+        $wpdb->shouldReceive( 'get_var' )->andReturn( '9' );
         $wpdb->shouldReceive( 'get_results' )->andReturnUsing( static function ( $sql ) {
             if ( str_contains( $sql, 'GROUP BY post_type' ) ) {
                 return [ [ 'type' => 'product', 'n' => '1200' ], [ 'type' => 'post', 'n' => '312' ] ];
@@ -169,11 +181,12 @@ final class IndexerStatsTest extends TestCase {
             $out['post_types']
         );
         self::assertSame( 5, $out['registered_post_types'], 'The denominator for "3 of 5".' );
-        self::assertSame( [ 'rows' => 14206, 'objects' => 1596 ], $out['totals'] );
+        self::assertSame( [ 'rows' => 14206, 'objects' => 1596, 'products' => 9 ], $out['totals'] );
         self::assertSame( 8, $out['facets']['brand']['values'] );
         self::assertSame( 'product', $out['facets']['brand']['post_type'] );
         self::assertSame( 'indexed', $out['facets']['brand']['status'] );
         self::assertSame( 0, $out['facets']['fresh']['values'] );
         self::assertSame( 'pending', $out['facets']['fresh']['status'], 'A facet with no rows yet has not been indexed.' );
+        self::assertFalse( $out['stale'] );
     }
 }

@@ -38,7 +38,7 @@ A single text input that filters the result set with a `LIKE %term%` substring m
 | `kind` | `"taxonomy"` \| `"meta"` \| `"field"` | — | Where the searchable values come from |
 | `source` | string | — | The taxonomy slug or meta/field key whose indexed values are matched |
 
-The input matches `LIKE %term%` against this facet's indexed values for the configured source — it does not span arbitrary post fields. The placeholder is fixed ("Search…") and there are no `debounce` / `min_chars` / matching-strategy settings in 1.0.0.
+The input matches `LIKE %term%` against this facet's indexed values for the configured source. It does not span arbitrary post fields. It looks through every post type that is indexed, whatever is chosen under **Applies to**. The placeholder is fixed ("Search…") and there are no `debounce` / `min_chars` / matching-strategy settings in 1.0.0.
 
 ## URL state
 

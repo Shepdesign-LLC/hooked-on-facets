@@ -3,19 +3,31 @@
 //
 // Flow:
 //   change → store.set() → subscriber → pushState + refresh()
-//   refresh() → fetch(currentUrl) → swap .hof-results + each [data-hof-facet]
-//   popstate → store.hydrateFromUrl() → refresh()
+//   refresh() → fetch(currentUrl) → show the new list + swap each facet
+//   popstate → store.hydrateFromUrl() → refresh(), if the address is another
+//
+// Where the list can only change with the page (results.js), the subscriber
+// loads the filtered page instead. On a product or the cart, which have no list
+// to filter, that is the shop.
 
 import './styles/facets.css';
-import { Store, buildUrl } from './state.js';
-import { refresh } from './refresh.js';
+import { Store, buildUrl, withoutCart } from './state.js';
+import { isShown, refresh, retarget } from './refresh.js';
+import { canUpdateInPlace, isFilterable, loadPage, onPageShow, prepareRouter, restorePlace, showLoading } from './results.js';
 import { initSwiper } from './swiper.js';
 import { initSpinWheel } from './spin.js';
 import { initBin } from './bin.js';
 import { initAsk } from './ask.js';
 import { initVisualDna } from './visual-dna.js';
 import { initPagination } from './pagination.js';
+import { markOnDark, watchColors } from './on-dark.js';
+import { settleBranch } from './hierarchy.js';
 import { BUTTON_SELECTOR, pressButton } from './buttons.js';
+
+// A link can put a product into the cart, and that is done by now. Going Back
+// to its address would do it again, so it goes out of the address.
+const address = withoutCart(window.location.href);
+if (address !== window.location.href && isFilterable()) history.replaceState(history.state, '', address);
 
 const store = new Store();
 store.hydrateFromUrl();
@@ -27,6 +39,9 @@ initAsk(store);
 initVisualDna(store);
 initPagination();
 bootPrettyLinks();
+prepareRouter();
+restorePlace();
+watchColors();
 
 const DEBOUNCE_MS = 250;
 
@@ -34,28 +49,37 @@ const DEBOUNCE_MS = 250;
 
 let pending = null;
 store.subscribe((state) => {
+    const shop = Object.keys(state).length ? window.hofPublic?.shop : '';
+    const url = buildUrl(state, shop || undefined).toString();
+    retarget(url);
     clearTimeout(pending);
     pending = setTimeout(() => {
-        const url = buildUrl(state);
-        if (url.toString() !== window.location.href) {
-            history.pushState(null, '', url.toString());
+        if (!canUpdateInPlace()) {
+            loadPage(url, { samePlace: !shop });
+            return;
         }
-        refresh(url.toString());
+        if (url !== window.location.href) {
+            history.pushState(null, '', url);
+        } else if (isShown(url)) {
+            return; // A price that is applied already is reported again when its field is left.
+        }
+        refresh(url);
     }, 0);
 });
 
 window.addEventListener('popstate', () => {
+    // A link to a place on this page fires this too, and so does the history of
+    // any other script. Neither is a reason to fetch the page, or to load it.
+    if (isShown(window.location.href) || !isFilterable()) return;
     store.hydrateFromUrl();
-    refresh();
+    refresh(window.location.href, { fromHistory: true });
 });
 
-// Loading affordance — dim .hof-results during a refresh.
+window.addEventListener('pageshow', onPageShow);
+
 document.addEventListener('hof:refresh', (e) => {
     const phase = e.detail?.phase;
-    document.querySelectorAll('.hof-results').forEach((el) => {
-        if (phase === 'start') el.setAttribute('data-hof-loading', '');
-        else el.removeAttribute('data-hof-loading');
-    });
+    showLoading(phase === 'start');
 
     // refresh.js's swapFacets() replaces a facet's whole innerHTML (checkbox,
     // radio, hierarchy, dropdown) with freshly server-rendered markup on
@@ -64,7 +88,10 @@ document.addEventListener('hof:refresh', (e) => {
     // they don't reappear tabbable/visible. Swatch/swiper facets patch counts
     // in place instead of replacing innerHTML, so their links are unaffected
     // and re-running the sweep on them is simply a no-op.
-    if (phase === 'end') syncPrettyLinkA11y();
+    if (phase === 'end') {
+        syncPrettyLinkA11y();
+        markOnDark(); // A facet that came in new has no mark yet.
+    }
 });
 
 // ── DOM events → state ────────────────────────────────────────────────────
@@ -78,6 +105,8 @@ document.addEventListener('change', (e) => {
     if (!name) return;
 
     if (display === 'checkbox' || display === 'swatch' || display === 'swiper' || display === 'hierarchy' || display === 'matrix') {
+        if (display === 'hierarchy') settleBranch(e.target);
+
         const values = Array.from(
             facetEl.querySelectorAll('input[type="checkbox"]:checked')
         ).map((cb) => cb.value);
@@ -133,20 +162,56 @@ document.addEventListener('change', (e) => {
     }
 
     if (display === 'date_range') {
-        const minIso = facetEl.querySelector('[data-hof-input="min"]')?.value ?? '';
-        const maxIso = facetEl.querySelector('[data-hof-input="max"]')?.value ?? '';
-        store.set(name, {
-            min: isoToEpoch(minIso, false),
-            max: isoToEpoch(maxIso, true),
-        });
+        typed = typing && !(canUpdateInPlace() && isWhole(facetEl)) ? facetEl : null;
+        if (!typed) store.set(name, datesIn(facetEl));
         return;
     }
 
     if (display === 'search') {
-        // change fires on blur — input handler below handles live typing.
+        // change fires on Enter and blur; the input handler below handles live typing.
         store.set(name, e.target.value);
     }
 });
+
+// A date is typed one digit at a time, and the browser reports a whole date
+// after most of them: the year 2 on the way to 2024, January on the way to
+// December. Where filtering loads the page, a typed date waits for Enter or for
+// leaving the field, and in place at least for the last digit of the year. One
+// picked in the calendar has no key before it.
+let typing = false;
+let typed = null;
+
+document.addEventListener('keydown', (e) => {
+    if (!isDate(e.target)) return;
+    const opensCalendar = e.altKey || ['Enter', ' ', 'F4'].includes(e.key);
+    typing = !opensCalendar;
+    if (e.key === 'Enter') applyTypedDate();
+});
+document.addEventListener('pointerdown', (e) => {
+    if (isDate(e.target)) typing = false;
+});
+document.addEventListener('focusout', applyTypedDate);
+
+function isDate(el) {
+    return el.type === 'date' && el.closest('[data-hof-facet]') !== null;
+}
+
+function applyTypedDate() {
+    if (!typed) return;
+    store.set(typed.getAttribute('data-hof-facet'), datesIn(typed));
+    typed = null;
+}
+
+/** Whether no date there has the year 2, 20 or 202, or a part that is missing. */
+function isWhole(facetEl) {
+    return [...facetEl.querySelectorAll('[data-hof-input]')].every((el) => !el.validity.badInput && (el.value === '' || el.value >= '1000'));
+}
+
+/** The first and the last day of a date range, as the filter wants them. */
+function datesIn(facetEl) {
+    const day = (end) => facetEl.querySelector(`[data-hof-input="${end}"]`)?.value ?? '';
+    return { min: isoToEpoch(day('min'), false), max: isoToEpoch(day('max'), true) };
+}
 
 // ISO yyyy-mm-dd → Unix epoch seconds (UTC).
 // `endOfDay`: if true, snap to 23:59:59 so the day is fully included as a max bound.
@@ -157,12 +222,14 @@ function isoToEpoch(iso, endOfDay) {
 }
 
 // Live search + live range updates while typing. Debounced so we don't
-// flood the network with one request per keystroke.
+// flood the network with one request per keystroke. Where filtering loads the
+// page, typing waits for Enter or for leaving the field (the change event above):
+// a page load mid-word would eat the rest of it.
 const debouncedSet = debounce((name, value) => store.set(name, value), DEBOUNCE_MS);
 
 document.addEventListener('input', (e) => {
     const facetEl = e.target.closest('[data-hof-facet]');
-    if (!facetEl) return;
+    if (!facetEl || !canUpdateInPlace()) return;
     const name = facetEl.getAttribute('data-hof-facet');
     const display = facetEl.getAttribute('data-hof-display');
     if (!name) return;
@@ -177,16 +244,10 @@ document.addEventListener('input', (e) => {
         const max = facetEl.querySelector('[data-hof-input="max"]')?.value ?? '';
         debouncedSet(name, { min, max });
     }
-
-    if (display === 'date_range' && e.target.matches('[data-hof-input]')) {
-        const minIso = facetEl.querySelector('[data-hof-input="min"]')?.value ?? '';
-        const maxIso = facetEl.querySelector('[data-hof-input="max"]')?.value ?? '';
-        debouncedSet(name, {
-            min: isoToEpoch(minIso, false),
-            max: isoToEpoch(maxIso, true),
-        });
-    }
 });
+
+/** Whether a click is to open a link in another tab or window, or to save it. */
+const opensElsewhere = (e) => e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
 
 // Reset link hijack — clear all and refresh in place.
 document.addEventListener('click', (e) => {
@@ -198,6 +259,9 @@ document.addEventListener('click', (e) => {
         if (result) store.set(result.name, result.values);
         return;
     }
+
+    // The rest are links. A click that opens a new tab is for the browser.
+    if (opensElsewhere(e)) return;
 
     const reset = e.target.closest('[data-hof-reset]');
     if (reset) {
@@ -263,11 +327,9 @@ function bootPrettyLinks() {
     // Delegated on document, registered once: keeps working for anchors
     // swapped in by later refreshes without re-attaching.
     document.addEventListener('click', (e) => {
-        // Modifier/middle/right clicks mean "open in a new tab/window" —
-        // respect the browser's native handling instead of intercepting.
         // e.defaultPrevented means some other handler already dealt with
         // this click; don't double-handle it.
-        if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        if (e.defaultPrevented || opensElsewhere(e)) return;
 
         const link = e.target.closest('.hof-facet-link');
         if (!link) return;

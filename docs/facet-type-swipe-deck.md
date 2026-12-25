@@ -19,7 +19,7 @@ It's not a gimmick — it's a real facet. URL state, AJAX refetch, count badges,
 
 - Long term lists → use [Checkbox](Facet-Type-Checkbox) or [Dropdown](Facet-Type-Dropdown)
 - Single-select needed → use [Radio](Facet-Type-Radio)
-- Numeric ranges → use [Range Slider](Facet-Type-Range-Slider)
+- Numeric ranges → use [Range](Facet-Type-Range-Slider)
 - Visual *only* matters → use [Color Swatch](Facet-Type-Color-Swatch) — swatches are denser
 
 ## configuration
@@ -47,30 +47,33 @@ The shipping display slug is `swiper`. (The brand name is *swipe deck* — the s
 
 | Field | Values | Default | What |
 |---|---|---|---|
-| `settings.variant` | `"Card"` \| `"Grid"` \| `"Swipe"` | `"Card"` | `Swipe` is the deck; `Card`/`Grid` are display fallbacks for non-touch |
+| `settings.variant` | `"Card"` \| `"Grid"` \| `"Swipe"` | `"Card"` | `Card` is the deck, `Swipe` tilts its top card, `Grid` lays all cards out side by side |
 | `settings.cardSize` | `"Small"` \| `"Medium"` \| `"Large"` | `"Medium"` | Card footprint |
-| `settings.deckDepth` | int 1–10 | `3` | Number of cards visible in the stack behind the top card |
-| `settings.animation` | `"Spring"` \| `"Linear"` | `"Spring"` | Swipe physics — Spring overshoots, Linear glides |
+| `settings.deckDepth` | int 1–10 | `3` | How many cards show in the stack, the top one included |
+| `settings.animation` | `"Spring"` \| `"Linear"` | `"Spring"` | How a card moves: `Spring` starts and lands softly, `Linear` keeps one speed |
 | `settings.match` | `"any"` \| `"all"` | `"any"` | `any` = OR within the facet (match any selected term); `all` = AND (item must carry every selected term) |
+
+You can set the first four in the admin too. Open **Hooked on Facets → Playground**, change them next to a
+preview with sample cards, then save one facet or publish every change at once. The Playground lists the Swipe
+Deck facets you have saved. `Grid` has no deck, so depth and animation are hidden there.
 
 ## interaction model
 
 | Input | Action |
 |---|---|
-| Swipe right / `→` / tap ✓ | Include term in filter |
+| Swipe right / `→` / tap ✓ | Include term in filter, right away |
 | Swipe left / `←` / tap ✗ | Skip term |
-| `↑` / tap ↩ | Undo last decision |
-| End of deck | Auto-applies all "yes" selections |
+| **Restart**, at the end of the deck | Bring all cards back and take out every choice |
 
-Selections coalesce into a single URL param like a multi-select checkbox facet — the deck is the *UI*, not the storage shape.
+Selections are one filter with several values, like a multi-select checkbox facet: the deck is the *UI*, not the storage shape.
 
 ## URL state
 
 ```text
-?hof[vibe]=cozy,bold,minimal
+?hof[vibe][0]=cozy&hof[vibe][1]=bold
 ```
 
-Comma-separated term slugs. Identical wire format to checkbox/swatch facets, so deep links survive a display-type change.
+One numbered entry for each term, with its slug. Identical wire format to checkbox/swatch facets, so deep links survive a display-type change.
 
 ## visual customization
 
@@ -85,7 +88,7 @@ The deck respects the site's existing typography and CSS variables:
 }
 ```
 
-Per-term card art uses the same term-meta keys as Color Swatch:
+Card art is the same color and image that [Color Swatch](Facet-Type-Color-Swatch) uses. You set them where you add or edit a term: WooCommerce attributes always have the two fields, and categories, tags and other taxonomies have them after you save a deck that reads them. You can also set them in code:
 
 ```php
 update_term_meta( $term_id, '_hof_swatch_image', $attachment_id );

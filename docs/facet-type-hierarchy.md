@@ -38,15 +38,21 @@ A nested, indented list for hierarchical taxonomies, rendered from the taxonomy'
 | `kind` | `"taxonomy"` | — | Required; non-taxonomy sources fall back to checkbox |
 | `source` | string | — | The hierarchical taxonomy slug (e.g. `product_cat`) |
 
-The tree is built from the taxonomy's own parent/child relationships and indented per level. It has no display-specific `settings` in 1.0.0.
+The tree is built from the taxonomy's own parent/child relationships and indented per level.
+
+## how choosing works
+
+- A category stands for everything filed under it. Choosing Clothing also finds products that are only in Clothing → T-Shirts, and the number next to Clothing counts them, each once.
+- Within one branch the latest choice wins. Ticking T-Shirts unticks Clothing above it, so the list narrows down. Ticking Clothing unticks what was chosen below it.
+- Branches a shopper opened stay open when the results change.
 
 ## URL state
 
 ```text
-?hof[category]=tops,t-shirts
+?hof[category][0]=tops&hof[category][1]=shoes
 ```
 
-Comma-separated term slugs.
+One numbered entry per term slug.
 
 ## examples
 

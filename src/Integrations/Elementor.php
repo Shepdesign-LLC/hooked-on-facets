@@ -40,11 +40,13 @@ namespace HookedOnFacets\Integrations;
 use HookedOnFacets\Contracts\Bootable;
 use HookedOnFacets\Filter\IdResolver;
 use HookedOnFacets\Filter\Resolver;
+use HookedOnFacets\Frontend\PageLists;
 use HookedOnFacets\Telemetry\LoopHookRecorder;
 
 defined( 'ABSPATH' ) || exit;
 
 final class Elementor implements Bootable {
+    use FiltersLoops;
 
     /**
      * Cache the per-request query-ID list so a slow filter callback only
@@ -97,22 +99,16 @@ final class Elementor implements Bootable {
      * @param \WP_Query $query
      */
     public function bind_query( \WP_Query $query ): void {
-        $filter_state = Resolver::parse_request_filters();
-        if ( empty( $filter_state ) ) {
+        $items = $this->matching_items( 'elementor', $query->query_vars );
+        if ( $items === null ) {
             return;
         }
-
-        $ids = $this->resolver->resolve_ids( $filter_state );
-        if ( $ids === null ) {
-            return; // No recognized filters resolved → leave query alone.
+        $state = Resolver::parse_request_filters();
+        // As in FiltersLoops::narrow().
+        foreach ( [ 'post__in' => $items, 'ignore_sticky_posts' => true, 'hof_applied_state' => $state ] + Resolver::order( $state ) as $name => $value ) {
+            $query->set( $name, $value );
         }
-
-        // [0] is the canonical "no results" sentinel for post__in — matches
-        // QueryHook's behavior on the same case.
-        $query->set( 'post__in', ! empty( $ids ) ? $ids : [ 0 ] );
-        $query->set( 'hof_applied_state', $filter_state );
-
-        $this->recorder?->record_loop_hook( 'elementor:' . $this->guess_post_type( $query ) );
+        PageLists::add( $query );
     }
 
     /**
@@ -148,13 +144,5 @@ final class Elementor implements Bootable {
 
     private function is_elementor_loaded(): bool {
         return did_action( 'elementor/loaded' ) > 0;
-    }
-
-    private function guess_post_type( \WP_Query $query ): string {
-        $pt = $query->get( 'post_type' );
-        if ( is_array( $pt ) ) {
-            $pt = $pt[0] ?? '';
-        }
-        return is_string( $pt ) && $pt !== '' ? $pt : 'unknown';
     }
 }

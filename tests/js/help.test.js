@@ -2,18 +2,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import HelpDrawer from '../../admin/src/components/HelpDrawer.jsx';
 import App from '../../admin/src/App.jsx';
 import {
+    DOC_PAGES,
     DOC_SECTIONS,
-    DOCS_BASE,
+    DOCS_INDEX,
     HELP_CONTEXT,
     countLinks,
     docUrl,
     filterDocs,
     helpContext,
 } from '../../admin/src/lib/help.js';
+import { TYPES } from '../../admin/src/lib/sources.js';
 import { VIEWS } from '../../admin/src/lib/views.js';
+import brand from '../../src/Design/brand-tokens.json';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -33,31 +39,105 @@ afterEach(async () => {
     vi.restoreAllMocks();
 });
 
+describe('links into the wiki', () => {
+    // sync-wiki.yml makes the wiki from docs/ and three files next to it: facet-types.md becomes Facet-Types,
+    // faq.md becomes FAQ. This names the pages the way its shell script does, with its own lists.
+    const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+    const read = (path) => readFileSync(resolve(repo, path), 'utf8');
+    const workflow = read('.github/workflows/sync-wiki.yml');
+    const acronyms = workflow.match(/ACRONYMS="([^"]+)"/)[1].split(' ').map((pair) => pair.split(':'));
+    const skipped = [...workflow.matchAll(/case "\$base" in (\S+)\) continue/g)].map((m) => m[1].replace('*', '.*')).join('|');
+    const titlecase = (name) => acronyms.reduce(
+        (page, [from, to]) => page.replace(new RegExp(`(^|-)${from}(?=-|$)`, 'g'), `$1${to}`),
+        name.replace(/(^|-)([a-z])/g, (_, dash, letter) => dash + letter.toUpperCase()),
+    );
+    const pages = new Map([
+        ...[...workflow.matchAll(/cp (\S+\.md)\s+wiki\/(\S+)\.md/g)].map(([, file, page]) => [page, file]),
+        ...readdirSync(resolve(repo, 'docs')).filter((file) => file.endsWith('.md')).map((file) => file.slice(0, -3))
+            .filter((name) => !new RegExp(`^(${skipped})$`).test(name)).map((name) => [titlecase(name), `docs/${name}.md`]),
+    ]);
+
+    const text = (file) => read(file).replace(/```[\s\S]*?```/g, '');
+    // GitHub makes the anchor of a heading.
+    const anchors = (file) => [...text(file).matchAll(/^#{1,6} (.+)$/gm)]
+        .map((m) => m[1].trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s/g, '-'));
+    // Whether `target`, written in `file`, leads to a page and a heading.
+    const leads = (target, file) => {
+        const [page, heading] = target.split('#');
+        const to = page ? pages.get(page) : file;
+        return Boolean(to) && (heading === undefined || anchors(to).includes(heading));
+    };
+
+    it('names the pages as the workflow does', () => {
+        expect([...pages.keys()]).toEqual(expect.arrayContaining(['Home', 'Changelog', 'FAQ', 'Facet-Type-Visual-DNA', 'Pretty-Urls', 'Licensing-And-Updates']));
+        expect([...pages.values()]).not.toContain('docs/launch-checklist.md');
+    });
+
+    it('lead to a page and a heading from the Help drawer, and from next to a field', () => {
+        const admin = resolve(repo, 'admin/src');
+        const source = readdirSync(admin, { recursive: true }).filter((f) => /\.jsx?$/.test(f)).map((f) => readFileSync(resolve(admin, f), 'utf8')).join('\n');
+        const named = [...source.matchAll(/docUrl\('([^']*)'\)/g)].map((m) => m[1]);
+        const topics = new Set([...Object.keys(DOC_PAGES), ...DOC_SECTIONS.flatMap((s) => s.links.map((l) => l.slug)), ...named]);
+
+        expect(named).toEqual(expect.arrayContaining(['post-types', 'sources', 'facet-types', 'page-builders', 'design-tokens']));
+        expect([...topics].filter((topic) => !leads(DOC_PAGES[topic] ?? ''))).toEqual([]);
+        expect(docUrl('getting-started')).toBe('https://github.com/Shepdesign-LLC/hooked-on-facets/wiki/Getting-Started');
+    });
+
+    it('lead to the page of every facet type and to every part of the page about page builders', () => {
+        const linked = DOC_SECTIONS.flatMap((s) => s.links.map((l) => DOC_PAGES[l.slug]));
+        const builders = [...text('docs/page-builders.md').matchAll(/^## (.+)$/gm)].length;
+
+        expect([...pages.keys()].filter((page) => page.startsWith('Facet-Type-'))).toHaveLength(TYPES.length);
+        expect([...pages.keys()].filter((page) => page.startsWith('Facet-Type-') && !linked.some((to) => to.split('#')[0] === page))).toEqual([]);
+        expect(linked.filter((to) => to.startsWith('Page-Builders#'))).toHaveLength(builders);
+    });
+
+    it('lead from "WP-CLI commands" to all of them', () => {
+        const commands = [...read('src/Cli/Commands.php').matchAll(/public function (\w+)/g)].map((m) => `wp hof ${m[1]}`);
+        const section = read('docs/developer-guide.md').split('\n## ').find((part) => part.startsWith('wp-cli commands\n'));
+
+        expect(commands).toHaveLength(3);
+        for (const command of commands) expect(section).toContain(command);
+    });
+
+    it('lead to a page and a heading from one page to another', () => {
+        // Two pages are for the people who sell the plugin, not for the wiki's readers.
+        const internal = /^(creem-setup|launch-checklist)\.md$/;
+        const lost = [...pages.values(), 'docs/_Sidebar.md', 'docs/_Footer.md']
+            .filter((file) => file.startsWith('docs/') && !internal.test(file.slice(5)))
+            .flatMap((file) => [...text(file).matchAll(/\]\(([^)\s]+)\)|\[\[(?:[^\]|]*\|)?([^\]|]+)\]\]/g)]
+                .map((m) => m[1] ?? m[2].replaceAll(' ', '-'))
+                .filter((target) => !/^(https?|mailto):/.test(target) && !internal.test(target) && !leads(target, file))
+                .map((target) => `${file}: ${target}`));
+
+        expect(lost).toEqual([]);
+    });
+});
+
 describe('help content', () => {
-    it('links every doc under hookedonfacets.com/docs/<slug>/', () => {
-        expect(docUrl('getting-started')).toBe('https://hookedonfacets.com/docs/getting-started/');
-        for (const s of DOC_SECTIONS) {
-            for (const l of s.links) expect(docUrl(l.slug)).toBe(`${DOCS_BASE}/${l.slug}/`);
-        }
-    });
+    it('starts with a short list, and names no page twice', () => {
+        const topics = DOC_SECTIONS.flatMap((s) => s.links.map((l) => l.slug));
 
-    it('uses exactly the documented slugs', () => {
-        const slugs = DOC_SECTIONS.flatMap((s) => s.links.map((l) => l.slug)).sort();
-
-        expect(slugs).toEqual([
-            'ask', 'blueprint', 'bricks', 'design-tokens', 'facet-types', 'getting-started', 'post-types', 'search', 'seo', 'sources', 'wp-cli',
+        expect(filterDocs('').map((s) => [s.title, s.links.map((l) => l.slug)])).toEqual([
+            ['Start here', ['getting-started', 'post-types', 'search', 'page-builders']],
+            ['Reference', ['facet-types', 'sources', 'indexer', 'blueprint', 'design-tokens', 'seo', 'ask', 'wp-cli']],
         ]);
-    });
-
-    it('has Start here and Reference sections', () => {
-        expect(DOC_SECTIONS.map((s) => s.title)).toEqual(['Start here', 'Reference']);
-        expect(DOC_SECTIONS[0].links).toHaveLength(4);
-        expect(DOC_SECTIONS[1].links).toHaveLength(7);
+        expect(new Set(topics.map((topic) => DOC_PAGES[topic])).size).toBe(topics.length);
     });
 
     it('has copy for every screen plus the editor', () => {
         for (const v of VIEWS) expect(HELP_CONTEXT[v.id], v.id).toBeTruthy();
         expect(HELP_CONTEXT.editor).toBeTruthy();
+    });
+
+    it('says what is true, in words a store owner reads', () => {
+        const all = Object.values(HELP_CONTEXT).join(' ');
+
+        expect(all).not.toMatch(/HOF|Auto-Hook/);
+        expect(HELP_CONTEXT.editor, 'the preview does not read the index').toContain('runs on your real content');
+        expect(HELP_CONTEXT.indexer).toContain('Filters keep working while it runs.');
+        expect(HELP_CONTEXT.blueprint, 'the only type it tunes').toContain('Swipe deck');
     });
 
     it('treats the Facets screen as the editor while one is open', () => {
@@ -72,21 +152,37 @@ describe('help content', () => {
 });
 
 describe('filterDocs', () => {
-    it('returns everything for an empty query', () => {
-        expect(countLinks(filterDocs(''))).toBe(11);
-        expect(countLinks(filterDocs('   '))).toBe(11);
+    const found = (query) => filterDocs(query).flatMap((s) => s.links.map((l) => l.label));
+
+    it('returns the short list for an empty query', () => {
+        expect(countLinks(filterDocs(''))).toBe(12);
+        expect(filterDocs('   ')).toEqual(filterDocs(''));
     });
 
     it('matches titles case-insensitively', () => {
-        const out = filterDocs('BRICKS');
-
-        expect(out).toHaveLength(1);
-        expect(out[0].links.map((l) => l.slug)).toEqual(['bricks']);
+        expect(found('BRICKS')).toEqual(['Bricks']);
     });
 
     it('needs every word to match', () => {
-        expect(countLinks(filterDocs('facet types'))).toBe(1);
-        expect(countLinks(filterDocs('bricks banana'))).toBe(0);
+        expect(found('wp-cli commands')).toEqual(['WP-CLI commands']);
+        expect(found('bricks banana')).toEqual([]);
+    });
+
+    it.each([
+        ['color', 'Fluid swatches'], ['colors', 'Visual DNA'], ['swatch', 'Fluid swatches'], ['price', 'Range'], ['slider', 'Range'],
+        ['index', 'Reindexing: when and how'], ['counts', 'Reindexing: when and how'], ['category', 'Hierarchy'], ['stock', 'Toggle'],
+        ['elementor', 'Elementor'], ['gutenberg', 'Block editor and WooCommerce'], ['shortcode', 'Your first facet in 3 minutes'],
+        ['font', 'Styles, design tokens and theme CSS'], ['google', 'SEO for faceted URLs'], ['compare', 'Saved bin'],
+        ['acf', 'Sources: taxonomies, attributes, fields'], ['license', 'Pro license and updates'], ['mysql', 'What your site needs'],
+    ])('finds pages by what they are about: %s', (word, page) => {
+        expect(found(word)).toContain(page);
+    });
+
+    it('finds every facet type by the name it has in the editor', () => {
+        const page = (type) => ({ swiper: 'blueprint' }[type] ?? type);
+        for (const { value, label } of TYPES) {
+            expect(filterDocs(label).flatMap((s) => s.links.map((l) => l.slug)), label).toContain(page(value));
+        }
     });
 
     it('matches the kind tag and the slug', () => {
@@ -151,12 +247,12 @@ describe('HelpDrawer', () => {
     it('opens every link in a new tab without leaking the opener', async () => {
         await mount(drawer());
 
-        expect(links()).toHaveLength(11);
+        expect(links()).toHaveLength(12);
         for (const a of host.querySelectorAll('.hof-drawer a')) {
             expect(a.getAttribute('target')).toBe('_blank');
             expect(a.getAttribute('rel')).toContain('noopener');
         }
-        expect(links()[0].getAttribute('href')).toBe('https://hookedonfacets.com/docs/getting-started/');
+        expect(links()[0].getAttribute('href')).toBe(docUrl('getting-started'));
     });
 
     it('filters the link list as you type and hides empty sections', async () => {
@@ -168,7 +264,7 @@ describe('HelpDrawer', () => {
             search().dispatchEvent(new Event('input', { bubbles: true }));
         });
 
-        expect(links().map((a) => a.textContent)).toEqual(['Binding a Bricks query loopGuide']);
+        expect(links().map((a) => a.textContent)).toEqual(['BricksPage builder']);
         expect(host.querySelectorAll('section')).toHaveLength(1);
         expect(host.querySelector('[role="status"]').textContent).toBe('1 result');
     });
@@ -183,8 +279,8 @@ describe('HelpDrawer', () => {
         });
 
         expect(links()).toHaveLength(0);
-        expect(host.querySelector('.hof-drawer-none').textContent).toContain('Nothing matches “zzz”');
-        expect(host.querySelector('.hof-drawer-none a').getAttribute('href')).toBe('https://hookedonfacets.com/docs/');
+        expect(host.querySelector('.hof-drawer-none').textContent).toContain('Nothing matches "zzz"');
+        expect(host.querySelector('.hof-drawer-none a').getAttribute('href')).toBe(DOCS_INDEX);
     });
 
     it('closes on Escape', async () => {
@@ -265,25 +361,64 @@ describe('HelpDrawer', () => {
         trigger.remove();
     });
 
-    it('mentions Pro support only when Pro is active', async () => {
+    it('mentions Pro support only when Pro is active, and no screen that cannot give it', async () => {
         await mount(drawer({ proActive: true }));
-        expect(host.querySelector('.hof-drawer-ask').textContent).toContain('Pro customers get priority email support from the License screen.');
+        expect(host.querySelector('.hof-drawer-ask').textContent)
+            .toBe('Stuck? Reply to any email from us or open a GitHub issue. Pro customers get priority email support.');
 
         await act(async () => { root.render(drawer({ proActive: false })); });
         expect(host.querySelector('.hof-drawer-ask').textContent).not.toContain('Pro customers');
-        expect(host.querySelector('.hof-drawer-ask a').getAttribute('href')).toBe('https://github.com/Shepdesign/hooked-on-facets/issues');
+        expect(host.querySelector('.hof-drawer-ask a').getAttribute('href')).toBe('https://github.com/Shepdesign-LLC/hooked-on-facets/issues');
     });
 });
 
 describe('Help in the app', () => {
+    // What the server answers each screen on opening.
+    const answers = {
+        'indexer/stats': {
+            post_types: [{ slug: 'product', label: 'Products', items: 12, custom: false }],
+            registered_post_types: 3,
+            totals: { rows: 40, objects: 12, products: 12 },
+            facets: { brand: { values: 3, rows: 12, objects: 12, post_type: 'product', status: 'indexed' } },
+            stale: false,
+            background: { running: false, percent: 0, done_posts: 0, total_posts: 0, started_at: null, finished_at: null },
+        },
+        telemetry: {
+            resolver: { avg_ms: null, p50_ms: null, p95_ms: null, p99_ms: null, sample_size: 0, total_calls: 0 },
+            loops: { count: 0, total_hits: 0, top: [], signatures: [] },
+            facets: { usage: [], top_values: {}, zero_results: [], total: 0 },
+        },
+        'seo-settings': {
+            available: true,
+            settings: { manage_canonical: true, noindex_combos: true, noindex_threshold: 2, title_suffix: true },
+            pretty_urls: { enabled: false, base: 'filter', available: true, warning: null },
+        },
+        'post-types': {
+            post_types: [{ slug: 'product', label: 'Products', items: 12, indexed: true, custom: false, woocommerce: true }],
+            managed_by_filter: false,
+        },
+        'ai-settings': { configured: false, fingerprint: '', model: '' },
+        license: { provider: 'creem', status: 'not_activated', expires: null, key_hint: '', activations: 0, activation_limit: 0, urls: { buy: '' } },
+        filter: { ids: null, total: null, counts: {}, page: 1, per_page: 1, unfiltered: true },
+        sources: { sources: [] },
+        'facets/preview': { post_type: { slug: 'product', label: 'products' }, values: [], bounds: null, total: 0, count: 0, sampled: false, items: [], ms: 1.2 },
+    };
+
     beforeEach(() => {
-        globalThis.fetch = vi.fn(async () => ({ ok: true, json: async () => ({}), text: async () => '' }));
+        window.history.replaceState(null, '', '#');
+        window.scrollTo = vi.fn();
+        globalThis.fetch = vi.fn(async (url) => {
+            const route = String(url).replace(/^.*\/hof\/v1\//, '').replace(/\?.*$/, '');
+            if (!answers[route]) throw new Error(`No answer for ${route}`);
+            return { ok: true, status: 200, json: async () => answers[route] };
+        });
     });
 
     const bootstrap = {
         proActive: true, version: '1.1.1', restUrl: '/wp-json/hof/v1/', nonce: 'x',
         facets: [{ name: 'brand', label: 'Brand', kind: 'taxonomy', source: 'pa_brand', display: 'checkbox', post_type: 'product', settings: {} }],
-        telemetry: {}, tokens: {}, availableDisplays: ['checkbox'],
+        facetsRevision: 'r1', telemetry: {}, tokens: {}, availableDisplays: ['checkbox', 'swiper'],
+        designTokens: { tokens: brand, brand, custom_css: '', scope: 'site', facet: '' },
     };
     const rail = (label) => [...host.querySelectorAll('.hof-rail-item')].find((b) => b.textContent === label);
     const helpButton = () => host.querySelector('.hof-topbar .hof-btn-help');
