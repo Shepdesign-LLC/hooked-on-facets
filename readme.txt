@@ -5,7 +5,7 @@ Tags: facets, faceted search, filters, woocommerce, product filter
 Requires at least: 6.4
 Tested up to: 7.0
 Requires PHP: 8.2
-Stable tag: 2.0.0
+Stable tag: 2.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -125,6 +125,26 @@ lives in the public repository: https://github.com/Shepdesign-LLC/hooked-on-face
 4. The Styles screen — edit the `--hof-*` variables with a live preview of real facets.
 
 == Changelog ==
+
+= 2.1.0 =
+* Fixed: filters work on category, tag, brand and attribute pages, and where
+  the shop is the homepage.
+* Fixed: orders, imports and the REST API update the filters, so sold-out
+  products leave "In stock" and sale prices are followed.
+* Fixed: drafts, private and pending items stay out of the filters.
+* Fixed: names in Cyrillic, Greek, Arabic, Chinese and other scripts filter.
+* Fixed: a parent category finds everything filed below it, and ticking a
+  subcategory picks it.
+* Fixed: a reindex no longer empties the shop, gets stuck, or loses the
+  Visual DNA colors of Hooked on Facets Pro.
+* Fixed: the Dashboard counts what shoppers filter by. It missed their picks.
+* Fixed: an expired WordPress session no longer costs you your edits.
+* Changed: the numbers next to the options come faster on large stores.
+* Removed: the custom CSS box in Styles. CSS you saved there moves to WordPress's
+  Additional CSS by itself.
+* Added: a menu icon in color, and the `hof_filter_loop` and
+  `hof_reindex_run_seconds` filters.
+* Security: HTML that a filter swaps into the page is sanitized first.
 
 = 2.0.0 =
 * Removed: the bundled Freemius SDK. The plugin contacts no outside service
@@ -285,6 +305,10 @@ lives in the public repository: https://github.com/Shepdesign-LLC/hooked-on-face
 * First public alpha.
 
 == Upgrade Notice ==
+
+= 2.1.0 =
+Filters now work on category pages and follow stock and prices. After updating,
+press Reindex now if the admin asks for it. Works with Hooked on Facets Pro 1.4.
 
 = 2.0.0 =
 Removes the bundled Freemius SDK. If you use Hooked on Facets Pro, update Pro

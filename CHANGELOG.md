@@ -9,8 +9,19 @@ major version. Each version links to its full GitHub release notes.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-28
+
 A repair release: filters now follow the store as it is, and the admin only says
-what is true.
+what is true. The short version:
+
+- Filters work on category, tag, brand and attribute pages, not only on the shop.
+- Stock, prices and sales follow orders, imports and the REST API.
+- Drafts and private items stay out of the filters.
+- Your Dashboard counts what shoppers filter by. 2.0.0 missed their picks.
+- A reindex no longer empties the shop or loses Visual DNA colors (Pro).
+- The numbers next to the options come faster on large stores.
+- The custom CSS box in Styles is gone. CSS you saved there moves to WordPress's
+  Additional CSS by itself.
 
 **After updating**, press **Reindex now** if the admin asks for it. A category
 tree needs it once, for its new parent counts, and Visual DNA (Pro) once, for
@@ -255,6 +266,10 @@ shoppers saw numbers.
 - The Hooked Facet block and the Bricks element pass on their alignment, spacing,
   ID and classes.
 - Deleting the plugin's data removes all of it.
+
+### Security
+
+- HTML that a filter swaps into the page is sanitized first.
 
 ### Added
 
@@ -820,7 +835,8 @@ Custom-field source line — ACF, Meta Box, and Pods.
 
 - First public alpha.
 
-[Unreleased]: https://github.com/Shepdesign/hooked-on-facets/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/Shepdesign/hooked-on-facets/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/Shepdesign/hooked-on-facets/releases/tag/v2.1.0
 [2.0.0]: https://github.com/Shepdesign/hooked-on-facets/releases/tag/v2.0.0
 [1.5.0]: https://github.com/Shepdesign/hooked-on-facets/releases/tag/v1.5.0
 [1.4.0]: https://github.com/Shepdesign/hooked-on-facets/releases/tag/v1.4.0
