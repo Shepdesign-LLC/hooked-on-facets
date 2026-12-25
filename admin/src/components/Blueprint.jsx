@@ -1,23 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
-import {
-    IconAlertCircle,
-    IconArrowLeft,
-    IconArrowUpRight,
-    IconCheck,
-    IconChevronRight,
-    IconCloudUpload,
-    IconDeviceDesktop,
-    IconEye,
-    IconLink,
-    IconX,
-} from '@tabler/icons-react';
-import { applyFilter } from '../api.js';
+import { useState } from 'react';
+import { IconArrowUpRight, IconCheck, IconCloudUpload, IconX } from '@tabler/icons-react';
+import { displayLabel } from '../lib/facets.js';
+import { twin } from '../lib/useFacetList.js';
+import FacetsNotice, { notSaved } from './ui/FacetsNotice.jsx';
 import Tip from './ui/Tip.jsx';
+import ViewHeader from './ui/ViewHeader.jsx';
+import { Seg } from './editor/TypeSettings.jsx';
 
 const DEPLOY_TIP =
     "Two ways to save. Save to facet writes the facet you're editing. Publish all saves every facet you've changed " +
-    'here in one go, so they go live together. Switching facets keeps your changes; until you save or publish, ' +
-    'nothing on the site changes.';
+    'here in one go, so they go live together. Switching facets or screens keeps your changes; until you save or ' +
+    'publish, nothing on your site changes.';
 
 const VARIANTS    = ['Card', 'Grid', 'Swipe'];
 const CARD_SIZES  = ['Small', 'Medium', 'Large'];
@@ -30,17 +23,8 @@ const DEFAULTS = {
     animation: 'Spring',
 };
 
-const DISPLAY_LABELS = {
-    checkbox: 'Checkbox',
-    range:    'Range slider',
-    search:   'Search',
-    swatch:   'Fluid swatch',
-    swiper:   'Swipe deck',
-    venn:     'Venn matrix',
-};
-
-// Card dimensions per cardSize — feed both into the inline style and into
-// CSS variables so the deck-back shims can offset proportionally.
+// Card dimensions per cardSize. The CSS reads them as variables, so the cards
+// behind the top one scale with it.
 const CARD_DIM = {
     Small:  { w: 132, h: 168 },
     Medium: { w: 160, h: 190 },
@@ -60,250 +44,195 @@ const knobsOf = (facet) => {
 
 const sameKnobs = (a, b) => Object.keys(DEFAULTS).every((k) => a[k] === b[k]);
 
+const nameOf = (facet) => facet.label || facet.name;
+const asOptions = (values) => values.map((value) => ({ value, label: value }));
+
 /**
- * @param {{ facets: object[], onBack: () => void,
- *           onSaveSettings: (patches: Record<string, object>) => Promise<unknown> }} props
- *   onSaveSettings merges each facet's knobs into its settings in one save.
+ * @param {{ facets: object[], drafts: Record<string, object>,
+ *           onDrafts: React.Dispatch<React.SetStateAction<Record<string, object>>>,
+ *           onSaveSettings: (patches: Record<string, object>) => Promise<object[]> }} props
+ *   facets are the Swipe deck facets on the site: nothing else reads these
+ *   settings. drafts holds the unsaved ones per facet name; App keeps them, so
+ *   they survive a visit to another screen. onSaveSettings merges each facet's
+ *   knobs into its settings in one save, and resolves with the facets on the site.
  */
-export default function Blueprint({ facets, onBack, onSaveSettings }) {
-    const editable = useMemo(
-        () => facets.filter((f) => f.name && f.source),
-        [facets]
-    );
+export default function Blueprint({ facets, drafts, onDrafts, onSaveSettings }) {
+    const [chosen, setChosen] = useState(facets[0]);
+    const [busy, setBusy] = useState(null); // 'save' | 'publish' | null
+    const [note, setNote] = useState(null); // { kind, type, text, reload }: kind is the button it answers
 
-    const [selectedName, setSelectedName] = useState(
-        () => editable.find((f) => f.display === 'swiper')?.name || editable[0]?.name || null
-    );
-    const editing = editable.find((f) => f.name === selectedName) || null;
+    // Not by its slug: a save that is still running can give it a new one.
+    const editing = (chosen && twin(chosen, facets)) || facets[0];
 
-    // Unsaved edits, per facet name. Switching facets keeps them, so Publish
-    // all can save every changed facet at once; nothing touches the site
-    // until Save to facet or Publish all.
-    const [drafts, setDrafts] = useState({});
+    if (!editing) {
+        return (
+            <>
+                <ViewHeader title="Playground" lede="Tune how your Swipe deck facets look and move before shoppers see them." />
+                <p className="hof-dash-empty">
+                    Your site has no Swipe deck facet yet. Create one on the Facets screen and save it, then it
+                    shows up here.
+                </p>
+            </>
+        );
+    }
 
-    const [resultCount, setResultCount] = useState(null);
-    const [busy,    setBusy]            = useState(null); // 'save' | 'publish' | null
-    const [toast,   setToast]           = useState(null); // { type, message }
+    const knobs = drafts[editing.name] || knobsOf(editing);
+    const changed = facets.filter((f) => drafts[f.name] && !sameKnobs(drafts[f.name], knobsOf(f)));
+    const dirty = changed.includes(editing);
 
-    useEffect(() => { setToast(null); }, [selectedName]);
+    // An error stays until the next save; "Saved" would be wrong next to an edit.
+    const dropSuccess = () => setNote((n) => (n?.type === 'error' ? n : null));
 
-    // Pull the real total from the resolver — empty filters = full catalog.
-    useEffect(() => {
-        let cancelled = false;
-        applyFilter({}, 1, 1)
-            .then((r) => { if (!cancelled) setResultCount(r.total ?? null); })
-            .catch(()  => { if (!cancelled) setResultCount(null); });
-        return () => { cancelled = true; };
-    }, []);
-
-    const knobs = drafts[selectedName] || knobsOf(editing);
-    const { variant, cardSize, deckDepth, animation } = knobs;
-
-    // A draft that has been set back to the saved values isn't a change.
-    const changed = editable.filter((f) => drafts[f.name] && !sameKnobs(drafts[f.name], knobsOf(f)));
-    const isChanged = (name) => changed.some((f) => f.name === name);
-    const dirty = isChanged(selectedName);
-
-    const setKnob = (key) => (value) => {
-        if (!selectedName) return;
-        setDrafts((d) => ({ ...d, [selectedName]: { ...knobs, [key]: value } }));
+    const select = (name) => {
+        setChosen(facets.find((f) => f.name === name));
+        dropSuccess();
     };
 
+    // A setting put back to its saved value is no longer a draft. While a save
+    // runs it still is, because what counts as saved is about to change.
+    const setKnob = (key) => (value) => {
+        const next = { ...drafts, [editing.name]: { ...knobs, [key]: value } };
+        if (busy === null && sameKnobs(next[editing.name], knobsOf(editing))) delete next[editing.name];
+        onDrafts(next);
+        dropSuccess();
+    };
+
+    // Once a save has ended, a draft that says what is stored is no draft: not
+    // what was just sent, nor an edit that was undone in the meantime. It goes by
+    // what App holds then, since you may have left this screen and come back.
+    const dropStored = (site) => onDrafts((now) => Object.fromEntries(Object.entries(now).filter(([name, draft]) => {
+        const stored = site.find((f) => f.name === name);
+        return !stored || !sameKnobs(draft, knobsOf(stored));
+    })));
+
     const save = async (targets, kind) => {
-        if (targets.length === 0) return;
+        if (busy !== null || targets.length === 0) return;
+        const sent = Object.fromEntries(targets.map((f) => [f.name, drafts[f.name]]));
+        const answer = (said) => setNote({ kind, ...said });
         setBusy(kind);
-        setToast(null);
+        setNote(null);
         try {
-            await onSaveSettings(Object.fromEntries(targets.map((f) => [f.name, drafts[f.name]])));
-            setDrafts((d) => {
-                const next = { ...d };
-                for (const f of targets) delete next[f.name];
-                return next;
-            });
-            setToast({
-                type: 'ok',
-                message: kind === 'publish'
-                    ? `Published ${targets.length} facet${targets.length === 1 ? '' : 's'}.`
-                    : `Saved to "${targets[0].label || targets[0].name}".`,
+            const site = await onSaveSettings(sent);
+            dropStored(site);
+            // A save that ran before this one can have deleted a facet, or given it another type.
+            const live = targets.filter((f) => twin(f, site)?.display === 'swiper').length;
+            const one = live === 1;
+            answer(live === 0 ? {
+                type: 'error',
+                text: 'Not saved. The facet you tuned is no longer a Swipe deck on your site.',
+            } : {
+                type: 'success',
+                text: `${kind === 'publish' ? `Published ${live} facet${one ? '' : 's'}` : `Saved "${nameOf(targets[0])}"`}. `
+                    + `${one ? 'It is' : 'They are'} live on your site.`,
             });
         } catch (e) {
-            setToast({ type: 'err', message: e?.message || (kind === 'publish' ? 'Publish failed.' : 'Save failed.') });
+            dropStored(facets);
+            answer(notSaved(e));
         } finally {
             setBusy(null);
         }
     };
 
-    const saveOne    = () => save(changed.filter((f) => f.name === selectedName), 'save');
-    const publishAll = () => save(changed, 'publish');
-
-    const dim = CARD_DIM[cardSize] || CARD_DIM.Medium;
-    const stageStyle = {
-        '--hof-bp-card-w': `${dim.w}px`,
-        '--hof-bp-card-h': `${dim.h}px`,
-    };
-
     return (
         <>
-            <div className="hof-view-header">
-                <div className="hof-view-heading">
-                    <h2 className="hof-view-title">Playground</h2>
-                    <p className="hof-lede">
-                        Try how a facet looks and moves against your real products. Save one facet, or publish
-                        every change at once. Until then nothing on the site changes.
-                    </p>
-                </div>
-            </div>
-            <div className="hof-bp">
-                <div className="hof-bp-bar">
-                    <button type="button" className="hof-bp-back" onClick={onBack} aria-label="Back">
-                        <IconArrowLeft size={14} stroke={1.75} />
-                    </button>
-                    <span className="hof-bp-crumb">Playground</span>
-                    <IconChevronRight size={12} stroke={1.75} className="hof-bp-sep" aria-hidden="true" />
-                    <span className="hof-bp-crumb hof-bp-crumb-active">Shop archive</span>
-                    <div className="hof-bp-bar-actions">
-                        <button type="button" className="hof-bp-chip">
-                            <IconDeviceDesktop size={13} stroke={1.75} aria-hidden="true" />
-                            <span>Desktop</span>
-                        </button>
-                        <button type="button" className="hof-bp-chip hof-bp-chip-icon" aria-label="Toggle preview">
-                            <IconEye size={13} stroke={1.75} aria-hidden="true" />
-                        </button>
+            <ViewHeader
+                title="Playground"
+                lede={'Tune how your Swipe deck facets look and move. Save one facet, or publish every change at once. '
+                    + 'Until then nothing on your site changes.'}
+                actions={(
+                    <>
                         <button
                             type="button"
-                            className="hof-bp-deploy"
-                            onClick={publishAll}
-                            disabled={changed.length === 0 || busy !== null}
-                            aria-label={changed.length > 0
+                            className="hof-btn"
+                            onClick={() => save(changed, 'publish')}
+                            aria-disabled={changed.length === 0 || busy !== null}
+                            aria-label={busy === 'publish' ? undefined : changed.length > 0
                                 ? `Publish all (${changed.length} changed facet${changed.length === 1 ? '' : 's'})`
                                 : 'Publish all (nothing to publish)'}
                         >
-                            <IconCloudUpload size={13} stroke={1.75} aria-hidden="true" />
+                            <IconCloudUpload size={14} stroke={1.75} aria-hidden="true" />
                             <span>{busy === 'publish' ? 'Publishing…' : 'Publish all'}</span>
                             {changed.length > 0 && busy !== 'publish' && (
                                 <span className="hof-bp-count" aria-hidden="true">{changed.length}</span>
                             )}
                         </button>
-                        <Tip text={DEPLOY_TIP} align="left" />
-                    </div>
-                </div>
+                        <Tip text={DEPLOY_TIP} />
+                    </>
+                )}
+            />
 
+            {note?.kind === 'publish' && <FacetsNotice {...note} />}
+
+            <div className="hof-bp">
                 <div className="hof-bp-grid">
-                    <section className="hof-bp-canvas">
-                        <span className="hof-bp-results-pill">
-                            <IconLink size={11} stroke={1.75} aria-hidden="true" />
-                            <span>
-                                Shop archive ·{' '}
-                                {resultCount === null ? 'counting products…' : `${resultCount.toLocaleString()} products`}
-                            </span>
-                        </span>
-
-                        <Stage
-                            variant={variant}
-                            deckDepth={deckDepth}
-                            style={stageStyle}
-                            editing={editing}
-                        />
-
-                        <div className="hof-bp-response">
-                            <p className="hof-eyebrow hof-bp-response-label">Matching products update live</p>
-                            <div className="hof-bp-response-bars">
-                                <span className="hof-bp-response-bar" style={{ opacity: 1 }}></span>
-                                <span className="hof-bp-response-bar" style={{ opacity: 0.7 }}></span>
-                                <span className="hof-bp-response-bar" style={{ opacity: 0.5 }}></span>
-                                <span className="hof-bp-response-bar hof-bp-response-bar-muted"></span>
-                                <span className="hof-bp-response-bar hof-bp-response-bar-muted"></span>
-                            </div>
-                        </div>
+                    <section className="hof-bp-canvas" aria-label="Preview">
+                        <Stage label={nameOf(editing)} knobs={knobs} />
+                        <p className="hof-note">Sample cards. On your site each card is one of this facet&apos;s values.</p>
                     </section>
 
-                    <aside className="hof-bp-inspector">
+                    <aside className="hof-bp-inspector" aria-label="Settings">
                         <p className="hof-eyebrow">Facet</p>
 
-                        {editable.length > 1 && (
-                            <div className="hof-bp-facet-picker" role="tablist" aria-label="Pick facet to edit">
-                                {editable.map((f) => (
-                                    <button
-                                        key={f.name}
-                                        type="button"
-                                        role="tab"
-                                        aria-selected={f.name === selectedName}
-                                        className={`hof-bp-facet-chip ${f.name === selectedName ? 'is-active' : ''} ${isChanged(f.name) ? 'has-draft' : ''}`}
-                                        onClick={() => setSelectedName(f.name)}
-                                    >
-                                        {f.label || f.name}
-                                        {isChanged(f.name) && <span className="hof-sr-only"> (unsaved changes)</span>}
-                                    </button>
-                                ))}
+                        {facets.length > 1 && (
+                            <div className="hof-bp-facet-picker">
+                                <Seg
+                                    label="Facet"
+                                    value={editing.name}
+                                    onChange={select}
+                                    options={facets.map((f) => ({
+                                        value: f.name,
+                                        label: changed.includes(f) ? `${nameOf(f)} (unsaved)` : nameOf(f),
+                                    }))}
+                                />
                             </div>
                         )}
 
-                        <h2 className="hof-bp-inspector-title">{editing?.label || editing?.name || 'No facet'}</h2>
-                        <p className="hof-bp-inspector-subtitle">
-                            {DISPLAY_LABELS[editing?.display] || 'Checkbox'} facet
-                        </p>
+                        <h3 className="hof-bp-inspector-title">{nameOf(editing)}</h3>
+                        <p className="hof-bp-inspector-subtitle">{displayLabel(editing.display)} facet</p>
 
                         <Field label="Variant">
-                            <Segmented options={VARIANTS} value={variant} onChange={setKnob('variant')} />
+                            <Seg label="Variant" options={asOptions(VARIANTS)} value={knobs.variant} onChange={setKnob('variant')} />
                         </Field>
 
                         <Field label="Card size">
-                            <Segmented options={CARD_SIZES} value={cardSize} onChange={setKnob('cardSize')} />
+                            <Seg label="Card size" options={asOptions(CARD_SIZES)} value={knobs.cardSize} onChange={setKnob('cardSize')} />
                         </Field>
 
-                        <Field label="Deck depth">
-                            <div className="hof-bp-slider">
-                                <input
-                                    type="range"
-                                    min="1"
-                                    max="10"
-                                    value={deckDepth}
-                                    onChange={(e) => setKnob('deckDepth')(Number(e.target.value))}
-                                    className="hof-bp-slider-input"
-                                    aria-label="Deck depth"
-                                />
-                                <span className="hof-bp-slider-value">{deckDepth}</span>
-                            </div>
-                        </Field>
-
-                        <Field label="Animation">
-                            <div className="hof-bp-radio-group">
-                                {ANIMATIONS.map((a) => (
-                                    <label key={a} className={`hof-bp-radio ${animation === a ? 'is-active' : ''}`}>
+                        {/* A grid shows every card at once: no deck, nothing to swipe. */}
+                        {knobs.variant !== 'Grid' && (
+                            <>
+                                <Field label="Deck depth">
+                                    <div className="hof-bp-slider">
                                         <input
-                                            type="radio"
-                                            name="hof-bp-animation"
-                                            checked={animation === a}
-                                            onChange={() => setKnob('animation')(a)}
+                                            type="range"
+                                            min="1"
+                                            max="10"
+                                            value={knobs.deckDepth}
+                                            onChange={(e) => setKnob('deckDepth')(Number(e.target.value))}
+                                            className="hof-bp-slider-input"
+                                            aria-label="Deck depth"
                                         />
-                                        <span className="hof-bp-radio-dot" aria-hidden="true"></span>
-                                        <span>{a}</span>
-                                    </label>
-                                ))}
-                            </div>
-                        </Field>
+                                        <span className="hof-bp-slider-value">{knobs.deckDepth}</span>
+                                    </div>
+                                </Field>
 
-                        {toast && (
-                            <div className={`hof-bp-toast hof-bp-toast-${toast.type}`} role={toast.type === 'err' ? 'alert' : 'status'}>
-                                {toast.type === 'ok'
-                                    ? <IconCheck size={13} stroke={1.75} aria-hidden="true" />
-                                    : <IconAlertCircle size={13} stroke={1.75} aria-hidden="true" />
-                                }
-                                <span>{toast.message}</span>
-                            </div>
+                                <Field label="Animation">
+                                    <Seg label="Animation" options={asOptions(ANIMATIONS)} value={knobs.animation} onChange={setKnob('animation')} />
+                                </Field>
+                            </>
                         )}
+
+                        {note?.kind === 'save' && <FacetsNotice {...note} />}
 
                         <div className="hof-bp-inspector-cta">
                             <button
                                 type="button"
                                 className="hof-btn hof-btn-primary hof-bp-sync"
-                                onClick={saveOne}
-                                disabled={!editing || !dirty || busy !== null}
+                                onClick={() => save(changed.filter((f) => f === editing), 'save')}
+                                aria-disabled={!dirty || busy !== null}
                             >
-                                {dirty || busy === 'save'
-                                    ? <IconArrowUpRight size={14} stroke={1.75} aria-hidden="true" />
-                                    : <IconCheck size={14} stroke={1.75} aria-hidden="true" />}
-                                <span>{busy === 'save' ? 'Saving…' : dirty ? 'Save to facet' : 'Saved'}</span>
+                                <IconArrowUpRight size={14} stroke={1.75} aria-hidden="true" />
+                                <span>{busy === 'save' ? 'Saving…' : 'Save to facet'}</span>
                             </button>
                         </div>
                     </aside>
@@ -313,17 +242,27 @@ export default function Blueprint({ facets, onBack, onSaveSettings }) {
     );
 }
 
-function Stage({ variant, deckDepth, style, editing }) {
+// A picture of the facet with sample cards. Nothing in it can be pressed, so
+// assistive tech gets one label instead of buttons that do nothing.
+function Stage({ label, knobs }) {
+    const { variant, cardSize, deckDepth, animation } = knobs;
+    const dim = CARD_DIM[cardSize] || CARD_DIM.Medium;
+    const size = cardSize.toLowerCase();
+    const style = {
+        '--hof-bp-card-w': `${dim.w}px`,
+        '--hof-bp-card-h': `${dim.h}px`,
+    };
+
     if (variant === 'Grid') {
-        // Show a 2×3 mini-grid that scales the same card visual repeated.
+        // A 2×3 mini-grid that scales the same card visual repeated.
         return (
-            <div className="hof-bp-stage" style={style}>
-                <div className="hof-bp-grid-stage" aria-label="Grid preview">
-                    {[0, 1, 2, 3, 4, 5].map((i) => (
-                        <div key={i} className="hof-bp-grid-card">
+            <div className="hof-bp-stage" style={style} role="img" aria-label={`A grid of ${size} sample cards`}>
+                <div className="hof-bp-grid-stage" style={{ maxWidth: `${Math.round(dim.w * 2.25)}px` }}>
+                    {[1, 2, 3, 4, 5, 6].map((n) => (
+                        <div key={n} className="hof-bp-grid-card">
                             <div className="hof-bp-card-visual"></div>
-                            <p className="hof-bp-card-meta">{editing?.label || 'Color'}</p>
-                            <p className="hof-bp-card-title">{GRID_LABELS[i]}</p>
+                            <p className="hof-bp-card-meta">{label}</p>
+                            <p className="hof-bp-card-title">Sample {n}</p>
                         </div>
                     ))}
                 </div>
@@ -331,16 +270,15 @@ function Stage({ variant, deckDepth, style, editing }) {
         );
     }
 
-    // Card and Swipe both render a stacked deck — only the depth count and
+    // Card and Swipe both render a stacked deck: only the depth count and
     // wobble differ. depth = how many cards behind the front (0..9).
-    const backCount = Math.max(0, Math.min(9, deckDepth - 1));
-    const backs = Array.from({ length: backCount }).map((_, i) => i);
+    const backs = Array.from({ length: Math.max(0, Math.min(9, deckDepth - 1)) }, (_, i) => i);
 
     return (
-        <div className="hof-bp-stage" style={style}>
-            <button type="button" className="hof-bp-action hof-bp-action-skip" aria-label="Skip">
+        <div className="hof-bp-stage" style={style} role="img" aria-label={`A deck of ${size} sample cards, ${deckDepth} deep`}>
+            <span className="hof-bp-action hof-bp-action-skip" aria-hidden="true">
                 <IconX size={18} stroke={1.75} />
-            </button>
+            </span>
 
             <div className={`hof-bp-deck ${variant === 'Swipe' ? 'is-swipe' : ''}`}>
                 {backs.map((i) => (
@@ -354,45 +292,32 @@ function Stage({ variant, deckDepth, style, editing }) {
                         }}
                     />
                 ))}
-                <div className="hof-bp-deck-card hof-bp-deck-top" style={{ zIndex: backs.length + 1 }}>
-                    <span className="hof-bp-badge">Editing</span>
+                {/* A new element per animation, so the card shows the movement again. */}
+                <div
+                    key={animation}
+                    className="hof-bp-deck-card hof-bp-deck-top"
+                    data-anim={animation}
+                    style={{ zIndex: backs.length + 1 }}
+                >
+                    <span className="hof-bp-badge">Sample</span>
                     <div className="hof-bp-card-visual"></div>
-                    <p className="hof-bp-card-meta">{editing?.label || 'Color'} · 1 of 12</p>
-                    <p className="hof-bp-card-title">Sunset coral</p>
+                    <p className="hof-bp-card-meta">{label}</p>
+                    <p className="hof-bp-card-title">Sample value</p>
                 </div>
             </div>
 
-            <button type="button" className="hof-bp-action hof-bp-action-include" aria-label="Include">
+            <span className="hof-bp-action hof-bp-action-include" aria-hidden="true">
                 <IconCheck size={18} stroke={1.75} />
-            </button>
+            </span>
         </div>
     );
 }
-
-const GRID_LABELS = ['Sunset coral', 'Hook purple', 'Deep ink', 'Cream', 'Slate', 'Spruce'];
 
 function Field({ label, children }) {
     return (
         <div className="hof-bp-field">
             <p className="hof-bp-field-label">{label}</p>
             {children}
-        </div>
-    );
-}
-
-function Segmented({ options, value, onChange }) {
-    return (
-        <div className="hof-bp-segmented">
-            {options.map((opt) => (
-                <button
-                    key={opt}
-                    type="button"
-                    className={`hof-bp-segmented-item ${value === opt ? 'is-active' : ''}`}
-                    onClick={() => onChange(opt)}
-                >
-                    {opt}
-                </button>
-            ))}
         </div>
     );
 }

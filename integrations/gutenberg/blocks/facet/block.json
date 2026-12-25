@@ -13,6 +13,12 @@
         "facetName": {
             "type": "string",
             "default": ""
+        },
+        "anchor": {
+            "type": "string"
+        },
+        "isPreview": {
+            "type": "boolean"
         }
     },
     "supports": {

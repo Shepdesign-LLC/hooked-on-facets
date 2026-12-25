@@ -71,13 +71,13 @@ The conversation lives in memory on the page — reloading clears the chips but 
 
 ## bring your own key
 
-The API key lives in `wp_options['hof_ai']['api_key']` and is set via **HOF → Ask** in the WP admin. It **never reaches the browser**. The REST endpoint that calls Claude reads it server-side per request.
+The API key lives in `wp_options['hof_ai']['api_key']` and is set under **Hooked on Facets → Settings → Ask** in the WP admin. It **never reaches the browser**. The REST endpoint that calls Claude reads it server-side per request.
 
 | Key fact | Why it matters |
 |---|---|
 | Per-site key | Each site owner pays for their own usage |
 | Server-side only | Browser never sees the key; no leak risk in DevTools or bundle |
-| Cleared with one click | Admin UI has a Clear button that wipes the option |
+| Cleared whenever you want | The Ask tab has a **Clear key** button. It asks first, then wipes the option |
 
 Pricing is owner-facing only — typical cost is ~$0.0001–$0.0005 per turn at current Claude Haiku 4.5 pricing.
 
@@ -101,7 +101,7 @@ The model is instructed to return the **full resulting state**, not a delta — 
 Ask writes through to whichever facets the model fills. Like Visual DNA, it has no URL key of its own.
 
 ```text
-?hof[color]=red,burgundy&hof[price]=0,50
+?hof[color][0]=red&hof[color][1]=burgundy&hof[price][min]=0&hof[price][max]=50
 ```
 
 Same wire format as user-driven filters. Deep links work; switching display modes doesn't break them.

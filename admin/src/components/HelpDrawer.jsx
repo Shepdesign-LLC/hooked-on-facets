@@ -125,15 +125,15 @@ export default function HelpDrawer({ open, onClose, view, facetsScreen = 'list',
 
                 {searching && matches === 0 && (
                     <p className="hof-drawer-none">
-                        Nothing matches “{query.trim()}”.{' '}
+                        Nothing matches &quot;{query.trim()}&quot;.{' '}
                         <a href={DOCS_INDEX} target="_blank" rel="noopener noreferrer">Browse all docs</a>
                     </p>
                 )}
 
                 <div className="hof-drawer-ask">
-                    Stuck? Reply to any HOF email or open a{' '}
+                    Stuck? Reply to any email from us or open a{' '}
                     <a href={ISSUES_URL} target="_blank" rel="noopener noreferrer">GitHub issue</a>.
-                    {proActive && ' Pro customers get priority email support from the License screen.'}
+                    {proActive && ' Pro customers get priority email support.'}
                 </div>
             </aside>
         </>

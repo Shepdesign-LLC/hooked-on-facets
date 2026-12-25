@@ -164,6 +164,7 @@ final class ElementorTest extends TestCase {
         $recorder->shouldReceive( 'record_loop_hook' )
             ->once()
             ->with( Mockery::pattern( '/^elementor:/' ) );
+        $recorder->shouldReceive( 'record_filter_usage' )->once()->with( [ 'color' => [ 'red' ] ], 1 );
 
         $bridge = new Elementor( $resolver, $recorder );
 

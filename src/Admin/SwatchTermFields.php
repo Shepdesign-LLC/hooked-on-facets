@@ -1,15 +1,14 @@
 <?php
 /**
- * SwatchTermFields — adds image + color fields to term-edit screens
- * for taxonomies that back a `swatch` facet.
+ * SwatchTermFields: a swatch color and image on the term screens.
  *
  * Term meta keys:
  *   _hof_swatch_image  → attachment ID (int)
  *   _hof_swatch_color  → CSS color string (#RRGGBB)
  *
- * Hooks are wired only for taxonomies named as the `source` of a
- * `display=swatch` facet, so an unrelated taxonomy doesn't get an
- * extra field cluttering its edit screen.
+ * Every product attribute has the fields, so colors can be set before the
+ * facet exists. Any other taxonomy gets them once a swatch or swipe deck facet
+ * reads it, so categories and tags keep their screens clean until then.
  *
  * @package HookedOnFacets
  */
@@ -19,6 +18,7 @@ declare(strict_types=1);
 namespace HookedOnFacets\Admin;
 
 use HookedOnFacets\Contracts\Bootable;
+use HookedOnFacets\Design\CssValue;
 use HookedOnFacets\Indexer;
 
 defined( 'ABSPATH' ) || exit;
@@ -29,16 +29,25 @@ final class SwatchTermFields implements Bootable {
     public const META_COLOR = '_hof_swatch_color';
 
     public function register_hooks(): void {
-        // Hook the field renderers + savers for each taxonomy used by a swatch facet.
+        // The plugin boots before init, where WooCommerce and themes register
+        // their taxonomies. admin_init runs after it, on the term screens and
+        // on the ajax request behind "Add new".
+        add_action( 'admin_init', [ $this, 'register_term_hooks' ] );
+
+        // Enqueue the WP media library on term edit screens (so the image picker works).
+        add_action( 'admin_enqueue_scripts', [ $this, 'maybe_enqueue_media' ] );
+    }
+
+    /**
+     * Hook the field renderers + savers for each taxonomy that has the fields.
+     */
+    public function register_term_hooks(): void {
         foreach ( $this->swatch_taxonomies() as $taxonomy ) {
             add_action( "{$taxonomy}_add_form_fields",  [ $this, 'render_add_form' ] );
             add_action( "{$taxonomy}_edit_form_fields", [ $this, 'render_edit_form' ], 10, 2 );
             add_action( "created_{$taxonomy}",          [ $this, 'save_term_meta' ] );
             add_action( "edited_{$taxonomy}",           [ $this, 'save_term_meta' ] );
         }
-
-        // Enqueue the WP media library on term edit screens (so the image picker works).
-        add_action( 'admin_enqueue_scripts', [ $this, 'maybe_enqueue_media' ] );
     }
 
     // ── Field renderers ─────────────────────────────────────────────────────
@@ -49,7 +58,7 @@ final class SwatchTermFields implements Bootable {
         <div class="form-field hof-swatch-field">
             <label for="hof-swatch-color"><?php esc_html_e( 'Swatch color', 'hooked-on-facets' ); ?></label>
             <input type="text" id="hof-swatch-color" name="hof_swatch_color" value="" placeholder="#534AB7" />
-            <p><?php esc_html_e( 'Optional. CSS color used when no swatch image is set.', 'hooked-on-facets' ); ?></p>
+            <p><?php esc_html_e( 'Optional. A hex code like #0f766e, or a color name like navy. Used when there is no swatch image.', 'hooked-on-facets' ); ?></p>
         </div>
         <div class="form-field hof-swatch-field">
             <label><?php esc_html_e( 'Swatch image', 'hooked-on-facets' ); ?></label>
@@ -71,7 +80,7 @@ final class SwatchTermFields implements Bootable {
                 <input type="text" id="hof-swatch-color" name="hof_swatch_color"
                        value="<?php echo esc_attr( $color ); ?>" placeholder="#534AB7" />
                 <p class="description">
-                    <?php esc_html_e( 'Optional. CSS color used when no swatch image is set.', 'hooked-on-facets' ); ?>
+                    <?php esc_html_e( 'Optional. A hex code like #0f766e, or a color name like navy. Used when there is no swatch image.', 'hooked-on-facets' ); ?>
                 </p>
             </td>
         </tr>
@@ -123,10 +132,13 @@ final class SwatchTermFields implements Bootable {
         if ( array_key_exists( 'hof_swatch_color', $_POST ) ) {
             $raw   = sanitize_text_field( wp_unslash( $_POST['hof_swatch_color'] ) );
             $color = $this->sanitize_color( $raw );
-            if ( $color === '' ) {
-                delete_term_meta( $term_id, self::META_COLOR );
-            } else {
+            if ( $color !== '' ) {
                 update_term_meta( $term_id, self::META_COLOR, $color );
+            } elseif ( $raw === '' || CssValue::color( (string) get_term_meta( $term_id, self::META_COLOR, true ) ) === '' ) {
+                // Only an emptied field removes the color. A typo keeps it,
+                // because WordPress reports the term as saved either way. A word
+                // that 2.0.0 took for one goes too: it left the tile empty.
+                delete_term_meta( $term_id, self::META_COLOR );
             }
         }
 
@@ -149,9 +161,8 @@ final class SwatchTermFields implements Bootable {
         if ( $hook !== 'edit-tags.php' && $hook !== 'term.php' ) {
             return;
         }
-        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only: picks which admin screens load the media picker.
-        $taxonomy = isset( $_GET['taxonomy'] ) ? sanitize_key( wp_unslash( $_GET['taxonomy'] ) ) : '';
-        if ( $taxonomy === '' || ! in_array( $taxonomy, $this->swatch_taxonomies(), true ) ) {
+        // The screen has the taxonomy's own name, also when it isn't Latin.
+        if ( ! in_array( get_current_screen()?->taxonomy, $this->swatch_taxonomies(), true ) ) {
             return;
         }
 
@@ -183,6 +194,12 @@ final class SwatchTermFields implements Bootable {
             if (!window.wp || !wp.media) return;
             var frame = null;
 
+            function clear(picker) {
+                picker.querySelector('[data-hof-swatch-input]').value = '0';
+                picker.querySelector('[data-hof-swatch-preview]').innerHTML = '';
+                picker.querySelector('[data-hof-swatch-remove]').hidden = true;
+            }
+
             document.addEventListener('click', function (e) {
                 var btn = e.target.closest('[data-hof-swatch-choose]');
                 if (btn) {
@@ -213,10 +230,18 @@ final class SwatchTermFields implements Bootable {
                 if (rm) {
                     e.preventDefault();
                     var p = rm.closest('[data-hof-swatch-picker]');
-                    p.querySelector('[data-hof-swatch-input]').value = '0';
-                    p.querySelector('[data-hof-swatch-preview]').innerHTML = '';
-                    rm.hidden = true;
+                    clear(p);
+                    // Remove is hidden now, so keep the focus in the picker.
+                    p.querySelector('[data-hof-swatch-choose]').focus();
                 }
+            });
+
+            // After "Add new" WordPress empties the visible inputs only. The
+            // image is in a hidden one, so the next term would get it too.
+            jQuery(document).on('ajaxComplete', function (e, xhr, options) {
+                if (String(options.data).indexOf('action=add-tag') === -1) return;
+                if (!xhr.responseXML || xhr.responseXML.querySelector('wp_error')) return;
+                document.querySelectorAll('[data-hof-swatch-picker]').forEach(clear);
             });
         })(__HOF_STRINGS__);
 JS;
@@ -235,18 +260,23 @@ CSS;
     // ── Helpers ─────────────────────────────────────────────────────────────
 
     /**
-     * Distinct taxonomy names used as the source of any swatch facet.
+     * Taxonomies that have the fields: every product attribute, and the source
+     * of any facet that draws a term's color and image.
      *
      * @return array<int, string>
      */
     private function swatch_taxonomies(): array {
-        $taxes  = [];
+        $taxes = array_fill_keys( array_filter(
+            get_object_taxonomies( 'product' ),
+            static fn( string $tax ): bool => str_starts_with( $tax, 'pa_' )
+        ), true );
+
         $facets = (array) get_option( Indexer::OPTION_FACETS, [] );
         foreach ( $facets as $facet ) {
             if ( ! is_array( $facet ) ) {
                 continue;
             }
-            if ( ( $facet['display'] ?? '' ) !== 'swatch' ) {
+            if ( ! in_array( $facet['display'] ?? '', [ 'swatch', 'swiper' ], true ) ) {
                 continue;
             }
             if ( ( $facet['kind'] ?? '' ) !== 'taxonomy' ) {
@@ -261,22 +291,19 @@ CSS;
     }
 
     /**
-     * Accept #RGB, #RRGGBB, or named CSS colors. Reject anything else.
+     * Accept a hex color with or without its #, or a named CSS color. Returns
+     * '' for anything else, so the tile keeps the first letter of its name.
      */
     private function sanitize_color( string $raw ): string {
         $val = trim( $raw );
         if ( $val === '' ) {
             return '';
         }
-        // sanitize_hex_color() handles #RGB / #RRGGBB (incl. alpha variants in core 6.x).
-        $hex = sanitize_hex_color( $val );
+        $hex = sanitize_hex_color( maybe_hash_hex_color( $val ) );
         if ( $hex ) {
             return $hex;
         }
-        // Named colors — keep it simple, allow lowercase alpha words.
-        if ( preg_match( '/^[a-zA-Z]{3,32}$/', $val ) ) {
-            return strtolower( $val );
-        }
-        return '';
+        $name = strtolower( $val );
+        return in_array( $name, CssValue::COLOR_NAMES, true ) ? $name : '';
     }
 }

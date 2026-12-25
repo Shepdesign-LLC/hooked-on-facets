@@ -1,34 +1,17 @@
+import {
+    IconArrowDown,
+    IconArrowLeft,
+    IconArrowRight,
+    IconPalette,
+    IconPlayerPlay,
+    IconSparkles,
+} from '@tabler/icons-react';
+
 // Static, illustrative previews for displays the admin can't run live
 // (signature Pro displays and view-only types). The live-data preview for
 // everything else lives in LivePreview.jsx.
 export default function StaticPreview({ facet }) {
     const label = facet.label || facet.name || 'Untitled facet';
-
-    if (facet.display === 'range') {
-        return (
-            <div className="hof-preview">
-                <div className="hof-preview-label">{label}</div>
-                <div className="hof-preview-range">
-                    <input type="range" disabled />
-                    <div className="hof-preview-range-bounds">
-                        <span>min</span>
-                        <span>max</span>
-                    </div>
-                </div>
-                <p className="hof-preview-note">Bounds populate from index data at runtime.</p>
-            </div>
-        );
-    }
-
-    if (facet.display === 'search') {
-        return (
-            <div className="hof-preview">
-                <div className="hof-preview-label">{label}</div>
-                <input className="hof-input" type="search" placeholder="Search…" disabled />
-                <p className="hof-preview-note">Matches against the configured source field.</p>
-            </div>
-        );
-    }
 
     if (facet.display === 'swiper') {
         return (
@@ -43,11 +26,16 @@ export default function StaticPreview({ facet }) {
                     </div>
                 </div>
                 <div className="hof-preview-swiper-controls">
-                    <span className="hof-preview-swiper-btn hof-preview-swiper-btn-skip">←</span>
-                    <span className="hof-preview-swiper-btn hof-preview-swiper-btn-include">→</span>
+                    <span className="hof-preview-swiper-btn hof-preview-swiper-btn-skip">
+                        <IconArrowLeft size={16} stroke={1.75} aria-hidden="true" />
+                    </span>
+                    <span className="hof-preview-swiper-btn hof-preview-swiper-btn-include">
+                        <IconArrowRight size={16} stroke={1.75} aria-hidden="true" />
+                    </span>
                 </div>
                 <p className="hof-preview-note">
-                    Right = include, left = skip. Cards reuse the term's swatch image/color.
+                    Shoppers swipe right to keep a value and left to skip it. Each card shows the color or image
+                    of its term.
                 </p>
             </div>
         );
@@ -63,7 +51,7 @@ export default function StaticPreview({ facet }) {
                     <span className="hof-preview-wheel-spin">Spin</span>
                 </div>
                 <p className="hof-preview-note">
-                    Gamified single-select. Spin lands on a value (or pick one directly).
+                    Shoppers spin to land on one value, or pick one themselves.
                 </p>
             </div>
         );
@@ -81,8 +69,8 @@ export default function StaticPreview({ facet }) {
                     <input type="checkbox" readOnly /> Show only saved (2)
                 </label>
                 <p className="hof-preview-note">
-                    Shoppers add items (button or drag) into a localStorage bin, then
-                    filter results to just the bin. Add buttons via <code>[hof_bin_button]</code>.
+                    Shoppers save items with a button or by dragging, then show only those. Their browser
+                    remembers them. Add the button with <code>[hof_bin_button]</code>.
                 </p>
             </div>
         );
@@ -107,45 +95,11 @@ export default function StaticPreview({ facet }) {
                     ))}
                 </ul>
                 <p className="hof-preview-note">
-                    Stack values — items must match all selected (AND-within-facet).
+                    Shoppers stack values. An item has to match all of them.
                 </p>
             </div>
         );
     }
-
-    if (facet.display === 'swatch') {
-        // Mock tiles sized by descending fake counts so the preview reads as fluid.
-        const swatches = [
-            { name: 'Red',    weight: 1.0, color: '#e0364f' },
-            { name: 'Blue',   weight: 0.7, color: '#1e40af' },
-            { name: 'Green',  weight: 0.4, color: '#16a34a' },
-            { name: 'Yellow', weight: 0.2, color: '#facc15' },
-        ];
-        return (
-            <div className="hof-preview">
-                <div className="hof-preview-label">{label}</div>
-                <div className="hof-preview-swatches">
-                    {swatches.map((s) => (
-                        <div key={s.name} className="hof-preview-swatch">
-                            <span
-                                className="hof-preview-swatch-visual"
-                                style={{
-                                    width:  `${24 + s.weight * 56}px`,
-                                    height: `${24 + s.weight * 56}px`,
-                                    background: s.color,
-                                }}
-                            />
-                            <span>{s.name}</span>
-                        </div>
-                    ))}
-                </div>
-                <p className="hof-preview-note">
-                    Tile size morphs by count; image/color comes from per-term meta.
-                </p>
-            </div>
-        );
-    }
-
 
     if (facet.display === 'visual_dna') {
         const settings = (facet.settings && typeof facet.settings === 'object') ? facet.settings : {};
@@ -154,8 +108,11 @@ export default function StaticPreview({ facet }) {
             <div className="hof-preview">
                 <div className="hof-preview-label">{label}</div>
                 <div className="hof-preview-visual-drop">
-                    <span className="hof-preview-visual-icon" aria-hidden="true">⬇</span>
-                    <span>Drop · paste URL · 🎨 pick</span>
+                    <IconArrowDown className="hof-preview-visual-icon" size={16} stroke={1.75} aria-hidden="true" />
+                    <span>
+                        Drop · paste URL ·{' '}
+                        <IconPalette className="hof-preview-visual-icon" size={14} stroke={1.75} aria-hidden="true" /> pick
+                    </span>
                 </div>
                 <div className="hof-preview-visual-result">
                     <span className="hof-preview-visual-swatch" style={{ background: '#c84a2d' }} aria-hidden="true"></span>
@@ -169,8 +126,9 @@ export default function StaticPreview({ facet }) {
                 </div>
                 <p className="hof-preview-note">
                     {ready
-                        ? `Drives the "${settings.target_facet}" facet by snapping to its nearest term in LAB ΔE.`
-                        : 'Pick a target color facet to wire this up.'}
+                        ? 'Shoppers pick a color or drop a photo and see the products whose images come closest. '
+                            + 'Until the images are indexed, the color facet filters by its closest color.'
+                        : 'Pick a target color facet first.'}
                 </p>
             </div>
         );
@@ -182,11 +140,13 @@ export default function StaticPreview({ facet }) {
             <div className="hof-preview">
                 <div className="hof-preview-label">{label}</div>
                 <div className="hof-preview-ask-input">
-                    <span className="hof-preview-ask-icon" aria-hidden="true">✦</span>
+                    <IconSparkles className="hof-preview-ask-icon" size={16} stroke={1.75} aria-hidden="true" />
                     <span className="hof-preview-ask-placeholder">
                         {settings.placeholder || 'Describe what you\'re looking for…'}
                     </span>
-                    <span className="hof-preview-ask-send" aria-hidden="true">▶</span>
+                    <span className="hof-preview-ask-send">
+                        <IconPlayerPlay size={14} stroke={1.75} aria-hidden="true" />
+                    </span>
                 </div>
                 <div className="hof-preview-ask-heard">
                     <span className="hof-preview-ask-heard-label">I heard:</span>
@@ -194,8 +154,8 @@ export default function StaticPreview({ facet }) {
                     <span className="hof-preview-ask-chip">price: ≤50 <em>×</em></span>
                 </div>
                 <p className="hof-preview-note">
-                    Conversational. Each chip is removable — taps update both the filter and the
-                    model's next-turn context. Configure the key in Settings → Ask.
+                    Shoppers can keep asking, and tap a chip to drop that filter.
+                    The key goes under Settings → Ask.
                 </p>
             </div>
         );
@@ -220,29 +180,13 @@ export default function StaticPreview({ facet }) {
                     {showFL && <span className="hof-preview-page">»</span>}
                 </div>
                 <p className="hof-preview-note">
-                    Shows on the live site when results span more than one page. Click a number to
-                    jump — filters survive the page change.
+                    Shows on your site when results span more than one page. Click a number to jump.
+                    Filters stay on.
                 </p>
             </div>
         );
     }
 
-    const stub = ['Option A', 'Option B', 'Option C'];
-    return (
-        <div className="hof-preview">
-            <div className="hof-preview-label">{label}</div>
-            <ul className="hof-preview-list">
-                {stub.map((v) => (
-                    <li key={v}>
-                        <label>
-                            <input type="checkbox" disabled />
-                            <span>{v}</span>
-                            <span className="hof-preview-count">(0)</span>
-                        </label>
-                    </li>
-                ))}
-            </ul>
-            <p className="hof-preview-note">Real options + counts populate once the indexer has run.</p>
-        </div>
-    );
+    // A type that another plugin adds: there is no picture of it.
+    return null;
 }

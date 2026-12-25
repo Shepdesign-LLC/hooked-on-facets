@@ -73,7 +73,7 @@ final class RendererPrettyLinksTest extends TestCase {
     }
 
     protected function tearDown(): void {
-        unset( $GLOBALS['wpdb'], $_SERVER['HTTP_HOST'], $_SERVER['REQUEST_URI'] );
+        unset( $GLOBALS['wpdb'], $GLOBALS['wp_rewrite'], $_SERVER['HTTP_HOST'], $_SERVER['REQUEST_URI'] );
         $_GET = [];
         FilterState::reset();
         PrettySurface::reset();
@@ -189,6 +189,18 @@ final class RendererPrettyLinksTest extends TestCase {
         self::assertStringContainsString( 'class="hof-facet-link hof-facet-name"', $html );
         self::assertStringContainsString( 'href="https://shop.test/shop/filter/brand/nike/"', $html );
         self::assertStringContainsString( 'href="https://shop.test/shop/filter/brand/adidas/"', $html );
+    }
+
+    /** An option picked on a later page leads to the first one, also where a translation has another word for "page". */
+    public function test_links_lead_to_the_first_page(): void {
+        foreach ( [ 'page', 'seite' ] as $word ) {
+            $GLOBALS['wp_rewrite']  = (object) [ 'pagination_base' => $word ];
+            $_SERVER['REQUEST_URI'] = "/shop/{$word}/2/";
+            PrettySurface::reset();
+            $this->withFacets( true );
+
+            self::assertStringContainsString( 'href="https://shop.test/shop/filter/brand/nike/"', $this->renderCheckbox( [] ) );
+        }
     }
 
     public function test_pretty_on_selected_value_links_to_removal(): void {

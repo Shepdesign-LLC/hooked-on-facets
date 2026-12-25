@@ -88,10 +88,17 @@ final class PrettyUrls {
 
         update_option( self::OPTION, $next, false );
         update_option( self::FLUSH_FLAG, 1, false );
+
+        /**
+         * Fires after the pretty URL settings changed.
+         *
+         * @param array<string, mixed> $current The settings before.
+         */
+        do_action( 'hof_pretty_urls_changed', $current );
     }
 
     /**
-     * Warning when a store term is slugged exactly like the base segment —
+     * Warning when a store term has exactly the base segment as its slug:
      * its archive URLs would collide with the rewrite rules (nested and
      * paginated forms mis-split and 404). Slug-only lookup on purpose:
      * term_exists() matches by name first, which false-positives on a term
@@ -106,8 +113,8 @@ final class PrettyUrls {
             if ( false !== get_term_by( 'slug', $base, $taxonomy ) ) {
                 return sprintf(
                     /* translators: %s: the configured URL segment */
-                    __( 'A store term is slugged "%s" — its archive URLs will collide with pretty filter URLs. Change the URL segment below.', 'hooked-on-facets' ),
-                    $base
+                    __( 'A category or tag of your site already uses the word "%s", so its pages would clash with filter addresses. Change the URL segment below.', 'hooked-on-facets' ),
+                    Slug::readable( $base )
                 );
             }
         }

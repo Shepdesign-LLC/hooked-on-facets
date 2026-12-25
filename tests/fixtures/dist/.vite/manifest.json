@@ -1,0 +1,5 @@
+{
+    "admin/src/main.jsx": { "file": "js/admin.js", "css": ["css/admin.css"] },
+    "public/src/main.js": { "file": "js/public.js", "css": ["css/public.css"], "imports": ["_shared.js"] },
+    "_shared.js": { "file": "js/shared.js", "css": ["css/shared.css"] }
+}

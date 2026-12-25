@@ -9,6 +9,7 @@ namespace HookedOnFacets\Tests\Routing;
 
 use Brain\Monkey;
 use Brain\Monkey\Functions;
+use HookedOnFacets\Filter\Resolver;
 use HookedOnFacets\Routing\FilterState;
 use PHPUnit\Framework\TestCase;
 
@@ -49,11 +50,12 @@ final class FilterStateTest extends TestCase {
         // Index rows backing the slug maps: one taxonomy facet "brand".
         $GLOBALS['wpdb'] = new class() {
             public string $prefix = 'wp_';
+            public array $brands  = [ 'adidas', 'nike' ];
             public function prepare( string $sql, ...$args ): string {
                 return \HookedOnFacets\Tests\Support\FakePrepare::sql( $sql, $args );
             }
             public function get_col( string $sql ): array {
-                return str_contains( $sql, "'brand'" ) ? [ 'adidas', 'nike' ] : [];
+                return str_contains( $sql, "'brand'" ) ? $this->brands : [];
             }
         };
     }
@@ -96,6 +98,23 @@ final class FilterStateTest extends TestCase {
             FilterState::current()
         );
         self::assertFalse( FilterState::is_path_invalid() );
+    }
+
+    public function test_a_path_takes_as_many_values_as_the_query_does(): void {
+        $this->enablePretty();
+        $GLOBALS['wpdb']->brands = array_map( static fn( int $n ): string => "brand-$n", range( 100, 349 ) );
+        $this->query_var         = 'brand/' . implode( '/brand/', $GLOBALS['wpdb']->brands );
+        $_GET['hof']             = [ 'brand' => $GLOBALS['wpdb']->brands ];
+
+        $state = FilterState::current();
+
+        self::assertCount( 200, $state['brand'] );
+        self::assertSame( Resolver::sanitize_filter_state( $_GET['hof'] ), $state );
+
+        // A longer address is sent on to the one with those values, which stays.
+        $this->query_var = substr( FilterState::codec()->encode( $state )['path'], strlen( '/filter/' ) );
+        FilterState::reset();
+        self::assertSame( $state, FilterState::current() );
     }
 
     public function test_invalid_path_flags_and_returns_tail_only(): void {

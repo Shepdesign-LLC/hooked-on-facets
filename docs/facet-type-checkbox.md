@@ -49,7 +49,7 @@ A list of checkbox options. Users tick one or many. Results match items that hav
 | `settings.button_count` | bool | `true` | Buttons only. Show the count on each button |
 | `settings.show_empty` | bool | `true` | Buttons only. Keep values with no results, dimmed and not clickable. Off removes them until something matches |
 
-Counts are always rendered next to each option in list style, and refresh based on the *other* active facets (drill-down counts share the resolver's subquery). There are no separate sort / collapse settings in 1.0.0.
+Counts are always rendered next to each option in list style, and refresh based on the *other* active facets (drill-down counts share the resolver's subquery). With `match` set to `all`, each number says how many items are left once that option is picked too, down to 0. There are no separate sort / collapse settings in 1.0.0.
 
 ## button style
 
@@ -72,15 +72,15 @@ Set `settings.style` to `"buttons"` and each value renders as a button:
 
 - Each click toggles the option and triggers a re-query against the index
 - The URL updates so the filter state is shareable and survives reload
-- Counts refresh based on the *other* active facets (cross-facet awareness)
+- Counts refresh based on the *other* active facets (cross-facet awareness), and with `match` set to `all` on this one as well
 
 ## URL state
 
 ```text
-?hof[category]=shirts,pants,shoes
+?hof[category][0]=shirts&hof[category][1]=pants
 ```
 
-Comma-separated term slugs. The `any`/`all` match mode lives in the facet config, not the URL.
+One numbered entry per term slug. The `any`/`all` match mode lives in the facet config, not the URL.
 
 ## examples
 

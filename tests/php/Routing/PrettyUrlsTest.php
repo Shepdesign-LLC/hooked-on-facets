@@ -9,7 +9,11 @@ namespace HookedOnFacets\Tests\Routing;
 
 use Brain\Monkey;
 use Brain\Monkey\Functions;
+use HookedOnFacets\Api\RestController;
+use HookedOnFacets\Filter\Resolver;
+use HookedOnFacets\Indexer;
 use HookedOnFacets\Routing\PrettyUrls;
+use HookedOnFacets\Seo\SeoManager;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -115,7 +119,19 @@ final class PrettyUrlsTest extends TestCase {
         $warning = PrettyUrls::base_collision_warning( 'filter' );
 
         self::assertIsString( $warning );
-        self::assertStringContainsString( '"filter"', $warning );
+        self::assertStringContainsString( 'A category or tag of your site already uses the word "filter"', $warning );
+    }
+
+    /** It is stored percent-encoded, like every name in another script in WordPress. */
+    public function test_the_owner_reads_the_letters_of_the_word_in_front_of_the_filters(): void {
+        Functions\when( '__' )->returnArg();
+        Functions\when( 'get_term_by' )->justReturn( (object) [ 'slug' => 'x' ] );
+        $this->options[ PrettyUrls::OPTION ] = [ 'enabled' => true, 'base' => '%d1%84%d0%b8%d0%bb%d1%8c%d1%82%d1%80' ];
+
+        $shown = ( new RestController( new Resolver(), new Indexer(), seo: new SeoManager() ) )->get_seo_settings( new \WP_REST_Request() )->get_data()['pretty_urls'];
+
+        self::assertSame( 'фильтр', $shown['base'] );
+        self::assertStringContainsString( 'the word "фильтр"', $shown['warning'] );
     }
 
     public function test_base_collision_warning_ignores_name_only_match(): void {

@@ -234,4 +234,23 @@ final class PostTypeSettingsTest extends TestCase {
         self::assertSame( [], $this->options[ Indexer::OPTION_POST_TYPES ], 'An empty choice is honored, not reset to defaults.' );
         self::assertSame( [], Indexer::saved_post_types() );
     }
+
+    /**
+     * With WooCommerce switched off for a moment, `product` is not registered,
+     * so the screen can't list it. That is not the admin turning it off.
+     */
+    public function test_a_type_whose_plugin_is_off_keeps_its_place_and_its_rows(): void {
+        Functions\when( 'get_post_types' )->justReturn( [
+            'post' => (object) [ 'labels' => (object) [ 'name' => 'Posts' ], '_builtin' => true ],
+            'page' => (object) [ 'labels' => (object) [ 'name' => 'Pages' ], '_builtin' => true ],
+        ] );
+        $this->options[ Indexer::OPTION_POST_TYPES ] = [ 'post', 'page', 'product' ];
+        $this->jobs->shouldReceive( 'background_state' )->andReturn( [ 'running' => false ] );
+        $this->jobs->shouldReceive( 'delete_post_type_rows' )->once()->with( 'page' );
+
+        $out = ( new PostTypeSettings( $this->jobs ) )->save( [ 'post' ] );
+
+        self::assertSame( [ 'page' ], $out['removed'] );
+        self::assertSame( [ 'post', 'product' ], $this->options[ Indexer::OPTION_POST_TYPES ] );
+    }
 }

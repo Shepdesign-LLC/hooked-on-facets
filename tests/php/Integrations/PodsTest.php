@@ -132,6 +132,29 @@ final class PodsTest extends TestCase {
             'Non-post/user/taxonomy relationships and structural / media types are deferred.' );
     }
 
+    public function test_newer_versions_answer_with_objects_that_read_like_arrays(): void {
+        $this->mockWpdb();
+        $object = static fn( array $entries ) => new class( $entries ) implements \ArrayAccess {
+            public function __construct( private array $entries ) {}
+            public function offsetExists( mixed $key ): bool { return isset( $this->entries[ $key ] ); }
+            public function offsetGet( mixed $key ): mixed { return $this->entries[ $key ] ?? null; }
+            public function offsetSet( mixed $key, mixed $value ): void { throw new \LogicException( 'Not ours to change.' ); }
+            public function offsetUnset( mixed $key ): void { throw new \LogicException( 'Not ours to change.' ); }
+        };
+        $this->feed( [ $object( [ 'name' => 'book', 'fields' => [
+            'price' => $object( [ 'name' => 'price', 'label' => 'Price', 'type' => 'number' ] ),
+            'owner' => $object( [ 'label' => 'Owner', 'type' => 'pick', 'pick_object' => 'user' ] ),
+            'topic' => $object( [ 'name' => 'topic', 'type' => 'pick', 'options' => [ 'pick_object' => 'taxonomy' ] ] ),
+            'odd'   => new \stdClass(),
+        ] ] ), new \stdClass() ] );
+
+        $facets = ( new Pods() )->suggest();
+
+        self::assertSame( [ 'price' => 'range', 'owner' => 'checkbox', 'topic' => 'checkbox' ], array_column( $facets, 'display', 'name' ) );
+        self::assertSame( [ 'Price', 'Owner', 'Topic' ], array_column( $facets, 'label' ) );
+        self::assertSame( [ [], [ 'resolve' => 'user' ], [ 'resolve' => 'term' ] ], array_column( $facets, 'settings' ) );
+    }
+
     public function test_skips_fields_already_configured(): void {
         $this->mockWpdb();
         $this->feedFields( [
@@ -139,6 +162,25 @@ final class PodsTest extends TestCase {
         ] );
 
         self::assertSame( [], ( new Pods() )->suggest( [ [ 'name' => 'price' ] ] ) );
+    }
+
+    public function test_skips_a_field_that_a_facet_with_another_name_reads(): void {
+        $this->mockWpdb();
+        $this->feedFields( [
+            'price' => [ 'label' => 'Price', 'type' => 'number' ],
+        ] );
+
+        $existing = [ [ 'name' => 'cost', 'kind' => 'meta', 'source' => 'price' ] ];
+        self::assertSame( [], ( new Pods() )->suggest( $existing ) );
+    }
+
+    public function test_a_suggestion_names_the_post_type_it_filters(): void {
+        $this->mockWpdb();
+        $this->feedFields( [
+            'price' => [ 'label' => 'Price', 'type' => 'number' ],
+        ] );
+
+        self::assertSame( [ 'guide' ], array_column( ( new Pods() )->suggest(), 'post_type' ) );
     }
 
     public function test_skips_fields_whose_meta_is_not_in_use(): void {
@@ -158,20 +200,30 @@ final class PodsTest extends TestCase {
      * @param array<string, array<string, mixed>> $fields
      */
     private function feedFields( array $fields ): void {
+        $this->feed( [ [ 'name' => 'book', 'fields' => $fields ] ] );
+    }
+
+    /** @param array<int, mixed> $pods What load_pods() answers. */
+    private function feed( array $pods ): void {
         $api = Mockery::mock();
-        $api->shouldReceive( 'load_pods' )->andReturn( [
-            [ 'name' => 'book', 'fields' => $fields ],
-        ] );
+        $api->shouldReceive( 'load_pods' )->andReturn( $pods );
         Functions\when( 'pods_api' )->justReturn( $api );
     }
 
+    /**
+     * A site with guides. The field lookup answers with the post type that has
+     * values for the field.
+     */
     private function mockWpdb( bool $metaInUse = true ): void {
+        Functions\when( 'get_post_types' )->justReturn( [ 'guide' => 'guide' ] );
+        Functions\when( 'get_option' )->justReturn( [ 'guide' ] );
         $wpdb = Mockery::mock();
+        $wpdb->posts    = 'wp_posts';
         $wpdb->postmeta = 'wp_postmeta';
         $wpdb->shouldReceive( 'prepare' )->andReturnUsing(
             static fn( $query, ...$args ) => $query
         );
-        $wpdb->shouldReceive( 'get_var' )->andReturn( $metaInUse ? '1' : null );
+        $wpdb->shouldReceive( 'get_var' )->andReturn( $metaInUse ? 'guide' : null );
         $GLOBALS['wpdb'] = $wpdb;
     }
 }

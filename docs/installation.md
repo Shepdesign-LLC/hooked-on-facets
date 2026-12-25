@@ -40,4 +40,9 @@ After activation, HOF will:
 
 ## uninstalling
 
-HOF is built to leave nothing behind. Deactivate + delete = clean exit, including index tables. (Opt-in retention coming for sites that want to keep their config across reinstalls.)
+Deleting the plugin keeps your facets, settings and index, so reinstalling picks up where you left off. To remove everything instead, do one of these before you delete it:
+
+- Add `define( 'HOF_DELETE_DATA', true );` to `wp-config.php`.
+- Run `wp option update hof_uninstall_remove_data 1`.
+
+Then **Plugins** → **Deactivate** → **Delete** drops the index table, every setting, and the colors and images on swatch terms. On a multisite network this happens for each site that asked for it, or for all of them with the constant.

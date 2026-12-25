@@ -44,7 +44,14 @@ A set of clickable swatch tiles representing colors (or patterns, fabrics, finis
 
 ### swatch data
 
-Each swatch's color or image comes from term meta. Set these on the term-edit screen for the taxonomy (HOF adds the fields there — no code required), or programmatically:
+Each swatch's color or image belongs to the term. No code required: the screens where you add and edit a term have a **Swatch color** and a **Swatch image** field.
+
+- **WooCommerce attributes** always have them, under **Products → Attributes → Configure terms**. You can set the colors before you create the facet. Once a term has a color or an image, the **+ WooCommerce facets** button suggests swatches for that attribute.
+- **Categories, tags and other taxonomies** have them after you save a swatch or [swipe deck](Facet-Type-Swipe-Deck) facet that reads them.
+
+The color is a hex code, with or without the `#`, or a CSS color name like `navy`. An incomplete code is ignored: the term keeps the color it had. When a term has both a color and an image, the image shows.
+
+You can also set them in code:
 
 ```php
 // hex color swatch
@@ -54,15 +61,15 @@ update_term_meta( $term_id, '_hof_swatch_color', '#D85A30' );
 update_term_meta( $term_id, '_hof_swatch_image', $attachment_id );
 ```
 
-When neither is set, the tile falls back to a label-only swatch.
+When neither is set, the tile shows the first letter of the term.
 
 ## URL state
 
 ```text
-?hof[color]=red,blue,olive
+?hof[color][0]=red&hof[color][1]=blue
 ```
 
-Comma-separated term slugs (not hex values).
+One numbered entry for each color, with the slug of the term (not its hex value).
 
 ## examples
 

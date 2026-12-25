@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace HookedOnFacets\Api;
 
 use HookedOnFacets\Admin\SwatchTermFields;
+use HookedOnFacets\Integrations\WooCommerce;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -106,7 +107,7 @@ final class SourceCatalog {
                 'nested'       => $nested,
                 'visual'       => $visual,
                 'template'     => [
-                    'name'     => sanitize_key( strncmp( $slug, 'pa_', 3 ) === 0 ? substr( $slug, 3 ) : $slug ),
+                    'name'     => self::taxonomy_facet_name( $slug ),
                     'label'    => $label,
                     'kind'     => 'taxonomy',
                     'source'   => $slug,
@@ -118,8 +119,16 @@ final class SourceCatalog {
         return $out;
     }
 
+    /** The slug a facet on this taxonomy starts with. */
+    private static function taxonomy_facet_name( string $taxonomy ): string {
+        return strncmp( $taxonomy, 'pa_', 3 ) === 0 && function_exists( 'wc_attribute_taxonomy_id_by_name' )
+            ? WooCommerce::attribute_facet_name( $taxonomy )
+            : sanitize_key( $taxonomy );
+    }
+
     /**
-     * Up to three names of terms nothing is filed under yet.
+     * Up to three names of terms nothing is filed under yet, there or in
+     * anything nested below them.
      *
      * @return string[]
      */
@@ -128,13 +137,17 @@ final class SourceCatalog {
         if ( ! is_array( $terms ) ) {
             return [];
         }
-        $names = [];
+
+        $parents = array_column( $terms, 'parent', 'term_id' );
+        $used    = [];
         foreach ( $terms as $t ) {
-            if ( is_object( $t ) && (int) $t->count === 0 ) {
-                $names[] = (string) $t->name;
+            for ( $id = (int) $t->count > 0 ? (int) $t->term_id : 0; $id > 0 && ! isset( $used[ $id ] ); $id = (int) ( $parents[ $id ] ?? 0 ) ) {
+                $used[ $id ] = true;
             }
         }
-        return array_slice( $names, 0, 3 );
+
+        $empty = array_filter( $terms, static fn( $t ): bool => ! isset( $used[ (int) $t->term_id ] ) );
+        return array_slice( array_map( static fn( $t ): string => (string) $t->name, array_values( $empty ) ), 0, 3 );
     }
 
     /**
@@ -149,15 +162,19 @@ final class SourceCatalog {
         $seen = [];
         foreach ( $this->providers as $integration => $provider ) {
             foreach ( (array) $provider() as $cfg ) {
-                if ( ! is_array( $cfg ) || ( $cfg['kind'] ?? '' ) !== 'meta' || empty( $cfg['source'] ) ) {
+                if ( ! is_array( $cfg ) || empty( $cfg['source'] ) ) {
                     continue;
                 }
                 $source = (string) $cfg['source'];
-                if ( isset( $seen[ $source ] ) ) {
+                $kind   = (string) ( $cfg['kind'] ?? '' );
+                // The star on a product is a term of a taxonomy nobody else
+                // needs to see, so the integration speaks for it.
+                $inside = $kind === 'taxonomy' && in_array( $source, self::HIDDEN_TAXONOMIES, true ) && ( $cfg['post_type'] ?? '' ) === $post_type;
+                if ( isset( $seen[ $source ] ) || ( $kind !== 'meta' && ! $inside ) ) {
                     continue;
                 }
 
-                $used = (int) $wpdb->get_var( $wpdb->prepare(
+                $used = $inside ? 1 : (int) $wpdb->get_var( $wpdb->prepare(
                     "SELECT COUNT(DISTINCT pm.meta_value) FROM {$wpdb->postmeta} pm
                      INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
                      WHERE pm.meta_key = %s AND pm.meta_value <> '' AND p.post_type = %s",
@@ -171,8 +188,8 @@ final class SourceCatalog {
                 $seen[ $source ] = true;
                 $shape           = self::shape_for_display( (string) ( $cfg['display'] ?? '' ) );
                 $out[]           = [
-                    'id'          => 'meta:' . $source,
-                    'kind'        => 'meta',
+                    'id'          => $kind . ':' . $source,
+                    'kind'        => $kind,
                     'source'      => $source,
                     'group'       => 'field',
                     'integration' => (string) $integration,
@@ -182,7 +199,7 @@ final class SourceCatalog {
                     'template'    => [
                         'name'     => (string) ( $cfg['name'] ?? sanitize_key( $source ) ),
                         'label'    => (string) ( $cfg['label'] ?? $source ),
-                        'kind'     => 'meta',
+                        'kind'     => $kind,
                         'source'   => $source,
                         'display'  => (string) ( $cfg['display'] ?? 'checkbox' ),
                         'settings' => is_array( $cfg['settings'] ?? null ) ? $cfg['settings'] : [],

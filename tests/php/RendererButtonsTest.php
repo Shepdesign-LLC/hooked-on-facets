@@ -367,10 +367,15 @@ final class RendererButtonsTest extends TestCase {
         self::assertTrue( $out['show_empty'] );
     }
 
-    public function test_button_settings_are_not_stored_for_other_displays(): void {
-        $out = $this->sanitizedSettings( 'dropdown', [ 'style' => 'buttons', 'match' => 'all' ] );
+    public function test_button_and_match_settings_are_not_stored_for_other_displays(): void {
+        self::assertSame( [], $this->sanitizedSettings( 'dropdown', [ 'style' => 'buttons', 'match' => 'all' ] ) );
+        self::assertSame( [], $this->sanitizedSettings( 'hierarchy', [ 'match' => 'all' ] ) );
+    }
 
-        self::assertSame( [ 'match' => 'all' ], $out );
+    public function test_match_is_stored_for_every_display_that_offers_it(): void {
+        foreach ( Resolver::MATCH_ALL_DISPLAYS as $display ) {
+            self::assertSame( [ 'match' => 'all' ], $this->sanitizedSettings( $display, [ 'match' => 'all' ] ), $display );
+        }
     }
 
     public function test_button_settings_sit_alongside_match(): void {

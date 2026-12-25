@@ -20,11 +20,11 @@
  *     echo from their render()).
  *   - Settings are read from `$this->props`, not a getter.
  *
- * `vb_support = 'on'` opts the module into the Visual Builder via Divi's
- * server-side render-over-AJAX path (no companion .jsx). That path, and the
- * module showing up correctly in the VB element list, is the part that needs
- * validation against a live Divi install — the live-site frontend render is
- * the plain `render()` return below and doesn't depend on it.
+ * `vb_support = 'partial'` has the Visual Builder draw the module with
+ * render(), over AJAX. 'on' would promise a JavaScript component, and this
+ * plugin ships none. How the module looks in the VB still needs validation
+ * against a live Divi install; the live-site frontend render is the plain
+ * `render()` return below and doesn't depend on it.
  *
  * @package HookedOnFacets\Integrations\Divi
  */
@@ -34,6 +34,7 @@ declare(strict_types=1);
 namespace HookedOnFacets\Integrations\Divi;
 
 use HookedOnFacets\Facets\Renderer;
+use HookedOnFacets\Integrations\EmptyFacet;
 use HookedOnFacets\Plugin;
 
 defined( 'ABSPATH' ) || exit;
@@ -53,7 +54,7 @@ final class FacetModule extends \ET_Builder_Module {
      *
      * @var string
      */
-    public $vb_support = 'on';
+    public $vb_support = 'partial';
 
     public function init(): void {
         $this->name = esc_html__( 'Hooked Facet', 'hooked-on-facets' );
@@ -68,7 +69,7 @@ final class FacetModule extends \ET_Builder_Module {
                 'label'           => esc_html__( 'Facet slug', 'hooked-on-facets' ),
                 'type'            => 'text',
                 'option_category' => 'basic_option',
-                'description'     => esc_html__( 'The "Slug" of a facet you created in the HOF admin.', 'hooked-on-facets' ),
+                'description'     => esc_html__( 'The slug of a saved facet, from the Facets screen.', 'hooked-on-facets' ),
                 'toggle_slug'     => 'main_content',
             ],
         ];
@@ -102,12 +103,17 @@ final class FacetModule extends \ET_Builder_Module {
         $props    = is_array( $this->props ) ? $this->props : [];
         $raw_name = $props['facet_name'] ?? '';
         $name     = sanitize_key( (string) $raw_name );
+        $html     = $name === '' ? '' : Plugin::instance()->make( Renderer::class )->render( $name );
 
-        if ( $name === '' ) {
-            return '';
-        }
+        // Renderer and EmptyFacet escape internally.
+        return EmptyFacet::shows_nothing( $html ) && $this->is_builder_preview() ? EmptyFacet::notice( $name ) : $html;
+    }
 
-        // Renderer escapes internally.
-        return Plugin::instance()->make( Renderer::class )->render( $name );
+    /**
+     * The Visual Builder draws a module in a background request. A theme can
+     * load the shop that way for visitors as well, hence the second check.
+     */
+    private function is_builder_preview(): bool {
+        return wp_doing_ajax() && current_user_can( 'edit_posts' );
     }
 }

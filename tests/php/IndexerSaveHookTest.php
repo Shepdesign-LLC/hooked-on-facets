@@ -38,12 +38,14 @@ final class IndexerSaveHookTest extends TestCase {
         Monkey\setUp();
 
         // Facets are configured, so on_post_save() doesn't early-return.
-        Functions\when( 'get_option' )->justReturn( [ [ 'name' => 'brand', 'kind' => 'meta', 'source' => 'brand' ] ] );
+        $this->facets( [ [ 'name' => 'brand', 'kind' => 'meta', 'source' => 'brand' ] ] );
         Functions\when( 'update_option' )->justReturn( true );
+        Functions\when( 'wp_cache_delete' )->justReturn( true );
         Functions\when( 'wp_is_post_revision' )->justReturn( false );
         Functions\when( 'wp_is_post_autosave' )->justReturn( false );
         // indexed_post_types() runs its default list through this filter.
         Functions\when( 'apply_filters' )->returnArg( 2 );
+        $this->stored( 'publish', 'product' );
         // Reached only if the reindex path runs — its presence in $calls would
         // itself be a failure for the unpublished cases.
         Functions\when( 'get_post_meta' )->alias( function () {
@@ -54,13 +56,31 @@ final class IndexerSaveHookTest extends TestCase {
         $this->calls = [];
         $wpdb = Mockery::mock();
         $wpdb->prefix = 'wp_';
+        foreach ( [ 'term_relationships', 'term_taxonomy', 'terms' ] as $table ) {
+            $wpdb->$table = "wp_$table";
+        }
+        $wpdb->shouldReceive( 'get_results' )->andReturn( [] );
+        $wpdb->shouldReceive( 'suppress_errors' )->andReturn( false );
+        $wpdb->shouldReceive( 'get_var' )->andReturn( '1' ); // It gets the lock.
         foreach ( [ 'delete', 'insert', 'query' ] as $op ) {
             $wpdb->shouldReceive( $op )->andReturnUsing( function () use ( $op ) {
                 $this->calls[ $op ] = ( $this->calls[ $op ] ?? 0 ) + 1;
                 return 1;
             } );
         }
+        $wpdb->shouldReceive( 'prepare' )->andReturnUsing( static fn( $sql ) => $sql );
         $GLOBALS['wpdb'] = $wpdb;
+    }
+
+    /** Configured facets; every other option falls back to its default. */
+    private function facets( array $facets ): void {
+        Functions\when( 'get_option' )->alias( static fn( $name, $default = false ) => $name === Indexer::OPTION_FACETS ? $facets : $default );
+    }
+
+    /** What WordPress has on file for the post, whatever hook fired. */
+    private function stored( string $status, string $type ): void {
+        Functions\when( 'get_post_status' )->justReturn( $status );
+        Functions\when( 'get_post_type' )->justReturn( $type );
     }
 
     protected function tearDown(): void {
@@ -92,5 +112,57 @@ final class IndexerSaveHookTest extends TestCase {
             'auto-draft' => [ 'auto-draft' ],
             'trash'      => [ 'trash' ],
         ];
+    }
+
+    /**
+     * Terms are saved apart from the post: WooCommerce does it after save_post,
+     * which used to put a draft's rows straight back.
+     */
+    #[DataProvider( 'unpublishedStatuses' )]
+    public function test_saving_terms_on_an_unpublished_product_does_not_index_it( string $status ): void {
+        $this->facets( [ [ 'name' => 'category', 'kind' => 'taxonomy', 'source' => 'product_cat' ] ] );
+        Functions\when( 'get_the_terms' )->justReturn( [ new \WP_Term( [ 'term_id' => 7, 'slug' => 'boots', 'name' => 'Boots' ] ) ] );
+        Functions\when( 'is_wp_error' )->justReturn( false );
+        $this->stored( $status, 'product' );
+
+        ( new Indexer() )->on_object_terms_changed( 42, [ 7 ], [ 7 ], 'product_cat' );
+
+        self::assertSame( 1, $this->calls['delete'] ?? 0 );
+        self::assertSame( 0, $this->calls['query'] ?? 0, 'No rows for a product nobody can see.' );
+    }
+
+    public function test_a_post_type_that_is_not_indexed_stays_out_on_every_path(): void {
+        Functions\when( 'get_post_meta' )->justReturn( [ 'Alder' ] );
+        $this->stored( 'publish', 'attachment' );
+
+        ( new Indexer() )->reindex_object( 42 );
+
+        self::assertSame( 0, $this->calls['query'] ?? 0 );
+    }
+
+    /**
+     * A sale changes stock without saving the post, and a product made through
+     * the WooCommerce API has no price yet when save_post fires.
+     */
+    public function test_a_woocommerce_product_save_reindexes_the_product(): void {
+        Functions\when( 'get_post_meta' )->justReturn( [ 'outofstock' ] );
+        $indexer = new Indexer();
+        $indexer->register_hooks();
+
+        self::assertNotFalse( has_action( 'woocommerce_new_product', [ $indexer, 'on_product_save' ] ) );
+        self::assertNotFalse( has_action( 'woocommerce_update_product', [ $indexer, 'on_product_save' ] ) );
+
+        $indexer->on_product_save( 42 );
+
+        self::assertSame( 1, $this->calls['delete'] ?? 0 );
+        self::assertSame( 1, $this->calls['query'] ?? 0, 'The new value is written.' );
+    }
+
+    public function test_a_product_save_is_free_when_no_facets_are_configured(): void {
+        $this->facets( [] );
+
+        ( new Indexer() )->on_product_save( 42 );
+
+        self::assertSame( [], $this->calls );
     }
 }

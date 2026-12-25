@@ -26,7 +26,7 @@ full reindex completes in ~19s.
 
 = Facet types (10) =
 
-Checkbox, radio, dropdown, toggle, hierarchy, range slider, date range, search box,
+Checkbox, radio, dropdown, toggle, hierarchy, number range, date range, search box,
 fluid color swatches, and numbered pagination — plus an active-filters chip strip.
 Every facet runs at full resolver speed; the free version is the real thing, not a
 teaser.
@@ -43,7 +43,7 @@ matrix, and the saved comparison bin.
 
 A MySQL `INTERSECT` engine with AND-across-facets and per-facet OR or AND
 (`any` / `all`) matching, a version-invalidated result-set cache, and one grouped
-counts query per facet.
+counts query per facet, two where all picked values have to match.
 
 = Custom-field sources =
 

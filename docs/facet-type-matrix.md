@@ -61,6 +61,9 @@ other matrix-specific settings.
 | Selected row | Shows a filled dot and a highlighted cell |
 | Count bar | Tracks the row's share of the largest bucket count |
 
+Once a row is selected, each number says how many items are left when that row is
+stacked too, down to 0.
+
 Each row is a real checkbox, so the runtime reuses the multi-select path; the
 matrix is the UI, the AND semantics live in the resolver.
 

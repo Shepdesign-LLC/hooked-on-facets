@@ -176,6 +176,7 @@ final class BricksTest extends TestCase {
         $recorder->shouldReceive( 'record_loop_hook' )
             ->once()
             ->with( Mockery::pattern( '/^bricks:product$/' ) );
+        $recorder->shouldReceive( 'record_filter_usage' )->once()->with( [ 'color' => [ 'red' ] ], 1 );
 
         $bridge = new Bricks( $resolver, $recorder );
 

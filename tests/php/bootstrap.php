@@ -5,7 +5,8 @@
  * No live WordPress here — Brain Monkey stubs WP functions per-test. We only
  * need three things in place:
  *   - ABSPATH defined so production files' "defined('ABSPATH') || exit;"
- *     guards pass without bailing out.
+ *     guards pass without bailing out. It leads to tests/stubs/, for files of
+ *     WordPress that production code loads itself.
  *   - The composer autoloader, which also exposes the PSR-4 test namespace
  *     declared in composer.json's autoload-dev.
  *   - HOF_VERSION etc. for any production file that reads plugin constants
@@ -14,7 +15,7 @@
 declare(strict_types=1);
 
 if ( ! defined( 'ABSPATH' ) ) {
-    define( 'ABSPATH', __DIR__ . '/../../' );
+    define( 'ABSPATH', dirname( __DIR__ ) . '/stubs/' );
 }
 
 if ( ! defined( 'HOF_VERSION' ) ) {
@@ -40,14 +41,27 @@ require_once dirname( __DIR__ ) . '/stubs/WP_Query.php';
 require_once dirname( __DIR__ ) . '/stubs/WP_Post.php';
 require_once dirname( __DIR__ ) . '/stubs/WP_Term.php';
 require_once dirname( __DIR__ ) . '/stubs/WP_REST.php';
+require_once dirname( __DIR__ ) . '/stubs/WP_HTML_Tag_Processor.php';
 
 // \Bricks\Elements stub so the Bricks bridge's element registration has a
 // target to call into without a live Bricks theme.
 require_once dirname( __DIR__ ) . '/stubs/Bricks.php';
 
+// Elementor stubs so the Hooked Facet widget can be drawn without Elementor.
+require_once dirname( __DIR__ ) . '/stubs/Elementor.php';
+
 // WooCommerce class stub so class_exists('WooCommerce') gates (QueryHook's
 // loop_shop_post_in feed) can be exercised without a live install.
 require_once dirname( __DIR__ ) . '/stubs/WooCommerce.php';
+
+// WooCommerce's tax calculation, for a shop that shows prices with tax.
+require_once dirname( __DIR__ ) . '/stubs/WC_Tax.php';
+
+// WP-CLI's output functions, for the wp hof commands.
+require_once dirname( __DIR__ ) . '/stubs/WP_CLI.php';
+
+// Action Scheduler's names for its statuses, for the background rebuild.
+require_once dirname( __DIR__ ) . '/stubs/ActionScheduler_Store.php';
 
 // \ET_Builder_Module stub so the Divi bridge's module registration can
 // construct its FacetModule subclass without a live Divi builder.

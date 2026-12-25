@@ -21,6 +21,7 @@ namespace HookedOnFacets\Integrations\Elementor;
 use Elementor\Controls_Manager;
 use Elementor\Widget_Base;
 use HookedOnFacets\Facets\Renderer;
+use HookedOnFacets\Integrations\EmptyFacet;
 use HookedOnFacets\Plugin;
 
 defined( 'ABSPATH' ) || exit;
@@ -67,7 +68,7 @@ final class FacetWidget extends Widget_Base {
             [
                 'label'       => esc_html__( 'Facet slug', 'hooked-on-facets' ),
                 'type'        => Controls_Manager::TEXT,
-                'description' => esc_html__( 'The "Slug" of a facet you created in the HOF admin.', 'hooked-on-facets' ),
+                'description' => esc_html__( 'The slug of a saved facet, from the Facets screen.', 'hooked-on-facets' ),
                 'placeholder' => 'price',
                 'dynamic'     => [ 'active' => true ],
             ]
@@ -80,21 +81,16 @@ final class FacetWidget extends Widget_Base {
         $settings = $this->get_settings_for_display();
         $raw_name = is_array( $settings ) ? ( $settings['facet_name'] ?? '' ) : '';
         $name     = sanitize_key( (string) $raw_name );
+        $html     = $name === '' ? '' : Plugin::instance()->make( Renderer::class )->render( $name );
 
-        if ( $name === '' ) {
-            // Show a hint in the Elementor editor; on the live site this
-            // surface is empty (nothing to render).
-            if ( $this->is_edit_mode() ) {
-                printf(
-                    '<p style="padding:12px;border:1px dashed #c3c4c7;color:#646970;">%s</p>',
-                    esc_html__( 'Set a facet slug in the widget panel to preview.', 'hooked-on-facets' )
-                );
-            }
-            return;
+        // Say why in the Elementor editor; on the live site an empty facet
+        // stays empty.
+        if ( EmptyFacet::shows_nothing( $html ) && $this->is_edit_mode() ) {
+            $html = EmptyFacet::notice( $name );
         }
 
-        // Renderer escapes internally.
-        echo Plugin::instance()->make( Renderer::class )->render( $name ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+        // Renderer and EmptyFacet escape internally.
+        echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
     }
 
     private function is_edit_mode(): bool {

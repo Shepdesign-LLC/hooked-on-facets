@@ -31,6 +31,7 @@ final class RewriteManager implements Bootable {
         // and the shop page is resolvable.
         add_action( 'init', [ $this, 'register_rules' ], 20 );
         add_action( 'admin_init', [ $this, 'maybe_flush' ] );
+        add_action( 'hof_pretty_urls_changed', [ $this, 'apply_change' ] );
         add_action( 'parse_query', [ $this, 'guard_invalid_path' ] );
     }
 
@@ -50,6 +51,22 @@ final class RewriteManager implements Bootable {
         foreach ( self::build_rules( $this->bases(), PrettyUrls::base() ) as $regex => $target ) {
             add_rewrite_rule( $regex, $target, 'top' );
         }
+    }
+
+    /**
+     * Put new settings to work in the request that saved them. This request
+     * began with the old rules; until the next one in wp-admin, every filter
+     * link would lead to a 404.
+     *
+     * @param array<string, mixed> $before
+     */
+    public function apply_change( array $before ): void {
+        global $wp_rewrite;
+        if ( ! empty( $before['enabled'] ) ) {
+            $wp_rewrite->extra_rules_top = array_diff_key( $wp_rewrite->extra_rules_top, self::build_rules( $this->bases(), (string) $before['base'] ) );
+        }
+        $this->register_rules();
+        flush_rewrite_rules( false );
     }
 
     /** Deferred flush — set by PrettyUrls::update() and plugin activation. */
@@ -74,10 +91,9 @@ final class RewriteManager implements Bootable {
             return;
         }
         if ( ! PrettyUrls::enabled() ) {
-            // Known transient window: pretty URLs just toggled off but the
-            // rules aren't flushed until the next admin_init — /filter/ URLs
-            // briefly serve the unfiltered archive. Deliberate trade-off
-            // (never flush on frontend loads) rather than an oversight.
+            // Turned off without the plugin noticing, by an import for example.
+            // Until the next admin_init the old addresses show the unfiltered
+            // archive: rules are never flushed on a page shoppers load.
             return;
         }
         if ( FilterState::codec()?->decode( $path ) === null ) {
@@ -115,14 +131,15 @@ final class RewriteManager implements Bootable {
      */
     public static function build_rules( array $bases, string $filter_base ): array {
         $rules = [];
-        $base  = preg_quote( $filter_base, '#' );
+        $base  = self::literal( $filter_base );
+        $page  = preg_quote( PageNumber::word(), '#' );
 
         foreach ( $bases as $b ) {
             $n     = (int) $b['captures'];
             $path  = $n + 1; // hof_path capture index
             $paged = $n + 2;
 
-            $rules[ "^{$b['prefix']}/{$base}/(.+?)/page/([0-9]{1,})/?$" ] =
+            $rules[ "^{$b['prefix']}/{$base}/(.+?)/{$page}/([0-9]{1,})/?$" ] =
                 "index.php?{$b['query']}&hof_path=\$matches[{$path}]&paged=\$matches[{$paged}]";
             $rules[ "^{$b['prefix']}/{$base}/(.+?)/?$" ] =
                 "index.php?{$b['query']}&hof_path=\$matches[{$path}]";
@@ -145,7 +162,7 @@ final class RewriteManager implements Bootable {
             $uri     = $shop_id > 0 ? get_page_uri( $shop_id ) : '';
             if ( is_string( $uri ) && $uri !== '' ) {
                 $bases[] = [
-                    'prefix'   => preg_quote( trim( $uri, '/' ), '#' ),
+                    'prefix'   => self::literal( $uri ),
                     'query'    => 'post_type=product',
                     'captures' => 0,
                 ];
@@ -156,7 +173,7 @@ final class RewriteManager implements Bootable {
             $tax = get_taxonomy( $taxonomy );
             if ( $tax && ! empty( $tax->rewrite['slug'] ) ) {
                 $bases[] = [
-                    'prefix'   => preg_quote( trim( (string) $tax->rewrite['slug'], '/' ), '#' ) . '/' . $capture,
+                    'prefix'   => self::literal( (string) $tax->rewrite['slug'] ) . '/' . $capture,
                     'query'    => "{$taxonomy}=\$matches[1]",
                     'captures' => 1,
                 ];
@@ -169,7 +186,7 @@ final class RewriteManager implements Bootable {
                 $tax      = get_taxonomy( $taxonomy );
                 if ( $tax && ! empty( $tax->rewrite['slug'] ) ) {
                     $bases[] = [
-                        'prefix'   => preg_quote( trim( (string) $tax->rewrite['slug'], '/' ), '#' ) . '/([^/]+)',
+                        'prefix'   => self::literal( (string) $tax->rewrite['slug'] ) . '/([^/]+)',
                         'query'    => "{$taxonomy}=\$matches[1]",
                         'captures' => 1,
                     ];
@@ -183,5 +200,14 @@ final class RewriteManager implements Bootable {
          * @param list<array{prefix: string, query: string, captures: int}> $bases
          */
         return (array) apply_filters( 'hof_pretty_urls_bases', $bases );
+    }
+
+    /**
+     * A part of an address, for a rule. A name in another script is stored
+     * encoded as "%d0%b1", but browsers send "%D0%B1". So the rule has the
+     * letters themselves: WordPress tries the decoded request as well.
+     */
+    private static function literal( string $path ): string {
+        return preg_quote( trim( rawurldecode( $path ), '/' ), '#' );
     }
 }

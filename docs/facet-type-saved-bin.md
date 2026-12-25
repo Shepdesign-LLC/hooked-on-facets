@@ -89,6 +89,8 @@ form:
 ?hof[_bin_ids]=12,34,56
 ```
 
+The first 200 IDs count.
+
 (Source: `Resolver::sanitize_filter_state()` in `src/Filter/Resolver.php`.) In
 normal use, `bin.js` sets `_bin_ids` on the store directly rather than via the
 URL.

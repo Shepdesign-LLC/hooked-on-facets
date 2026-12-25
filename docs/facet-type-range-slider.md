@@ -4,7 +4,7 @@ A min/max numeric range filter. Price, weight, distance, anything continuous.
 
 ## what it is
 
-Two `<input type="number">` controls defining a min and max, with the data-derived bounds shown as placeholders/hints. The resolver matches with a numeric `BETWEEN` against the indexed value. The display slug is `range`.
+Two `<input type="number">` controls defining a min and max, with the data-derived bounds shown as placeholders/hints. A screen reader names them after the facet's label: "Price, minimum" and "Price, maximum". The resolver matches with a numeric `BETWEEN` against the indexed value. The display slug is `range`.
 
 ## when to use it
 
@@ -39,6 +39,8 @@ Two `<input type="number">` controls defining a min and max, with the data-deriv
 | `source` | string | — | The meta/field key holding the number |
 
 The min/max bounds are computed from the indexed values and shown as input hints — they are not configured. The facet has no display-specific `settings` in 1.0.0.
+
+In a WooCommerce shop that enters prices without tax and shows them with tax, a range on `_price` goes by the prices shoppers see. The bounds and the typed amounts include tax at the standard rate, as in WooCommerce's own price filter.
 
 ## URL state
 

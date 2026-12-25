@@ -9,7 +9,7 @@ A switch or single checkbox that filters results down to items matching a single
 ## when to use it
 
 - "On sale only"
-- "In stock only"
+- "In stock now"
 - "Free shipping"
 - "Featured products"
 - Any binary state filter
@@ -28,11 +28,11 @@ A switch or single checkbox that filters results down to items matching a single
   "kind": "meta",
   "source": "_stock_status",
   "display": "toggle",
-  "label": "In stock only",
+  "label": "In stock now",
   "settings": {
     "true_value": "instock",
-    "on_label": "In stock",
-    "off_label": "Off"
+    "on_label": "In stock now",
+    "off_label": "All products"
   }
 }
 ```
@@ -48,6 +48,8 @@ A switch or single checkbox that filters results down to items matching a single
 | `settings.off_label` | string | `"Off"` | Label shown for the OFF state |
 
 When on, the facet filters to items whose indexed value equals `true_value`; when off, the facet is cleared (no filter).
+
+A toggle matches one value. WooCommerce gives products that are sold on backorder the stock status `onbackorder`, not `instock`, so the toggle above hides them. That is why it says "In stock now".
 
 ## URL state
 
@@ -66,11 +68,18 @@ The param carries `true_value` when on. Absent param means OFF (no filter).
   "display": "toggle", "settings": { "true_value": "instock" } }
 ```
 
-**Boolean featured-flag filter:**
+**WooCommerce featured products** (the star in the product list, which WooCommerce keeps as a term):
 
 ```json
-{ "name": "featured", "kind": "meta", "source": "_featured",
-  "display": "toggle", "settings": { "true_value": "yes", "on_label": "Featured only" } }
+{ "name": "featured", "kind": "taxonomy", "source": "product_visibility",
+  "display": "toggle", "settings": { "true_value": "featured", "on_label": "Featured only" } }
+```
+
+**A yes/no custom field** (ACF, Meta Box and Pods all store `1` for yes):
+
+```json
+{ "name": "free_shipping", "kind": "meta", "source": "free_shipping",
+  "display": "toggle", "settings": { "true_value": "1", "on_label": "Free shipping" } }
 ```
 
 ## see also

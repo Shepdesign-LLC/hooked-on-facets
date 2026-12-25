@@ -37,7 +37,8 @@ final class BreakdanceTest extends TestCase {
     }
 
     protected function tearDown(): void {
-        $_GET = [];
+        $_GET  = [];
+        $_POST = [];
         \HookedOnFacets\Routing\FilterState::reset();
         Monkey\tearDown();
         parent::tearDown();
@@ -52,6 +53,24 @@ final class BreakdanceTest extends TestCase {
             function_exists( 'hof_breakdance_query_args' ),
             'register_hooks() must load the global Array Query template tag.'
         );
+    }
+
+    // ── explain_empty_facet (the message itself: EmptyFacetTest) ──────────
+
+    public function test_only_an_empty_facet_shortcode_is_explained(): void {
+        $_POST['action'] = 'breakdance_server_side_render';
+        Functions\when( 'current_user_can' )->justReturn( true );
+        Functions\when( 'get_option' )->justReturn( [] );
+        Functions\stubTranslationFunctions();
+        Functions\stubEscapeFunctions();
+
+        $bridge = $this->makeBridge();
+        $bridge->register_hooks();
+        self::assertNotFalse( has_filter( 'do_shortcode_tag', [ $bridge, 'explain_empty_facet' ] ) );
+
+        self::assertStringContainsString( 'brnad', $bridge->explain_empty_facet( '', 'hof_facet', [ 'name' => 'brnad' ] ) );
+        self::assertSame( '<div>Brand</div>', $bridge->explain_empty_facet( '<div>Brand</div>', 'hof_facet', [ 'name' => 'brand' ] ) );
+        self::assertSame( '', $bridge->explain_empty_facet( '', 'hof_active_filters', '' ), 'No filters are active: nothing is wrong.' );
     }
 
     // ── query_args ─────────────────────────────────────────────────────────
@@ -122,6 +141,7 @@ final class BreakdanceTest extends TestCase {
         $recorder->shouldReceive( 'record_loop_hook' )
             ->once()
             ->with( Mockery::pattern( '/^breakdance:product$/' ) );
+        $recorder->shouldReceive( 'record_filter_usage' )->once()->with( [ 'color' => [ 'red' ] ], 1 );
 
         $bridge = new Breakdance( $resolver, $recorder );
 

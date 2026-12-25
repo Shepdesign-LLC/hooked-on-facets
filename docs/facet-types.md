@@ -12,7 +12,7 @@ as a display helper (not counted among the 16).
 | Dropdown | `dropdown` | Single-select where space is tight. |
 | Toggle | `toggle` | A single on/off boolean (e.g. "in stock"). |
 | Hierarchy | `hierarchy` | Nested taxonomies (categories with children). |
-| Range slider | `range` | Numeric ranges served from `facet_numeric`. |
+| Range | `range` | Two number boxes, minimum and maximum, served from `facet_numeric`. |
 | Date range | `date_range` | Calendar date ranges. |
 | Search box | `search` | Free-text narrowing within a facet's values. |
 | Fluid swatches | `swatch` | Color/image tiles that morph size by bucket count. |
@@ -33,8 +33,8 @@ expose an **any / all** control; `all` switches to **AND within the facet**
 
 ## Notes on specific types
 
-- **AI ask** calls the Anthropic API with your own key — see
-  [Getting Started](getting-started.md) and the AI Settings screen. Every other
+- **AI ask** calls the Anthropic API with your own key, which you save under
+  **Settings → Ask** (see [Ask](Facet-Type-Ask#bring-your-own-key)). Every other
   type works with no external service.
 - **Saved bin** and **Visual DNA** filter by object ID (the reserved `_bin_ids`
   and `_visual_ids` resolver keys) rather than an index value.
@@ -45,4 +45,4 @@ expose an **any / all** control; `all` switches to **AND within the facet**
 
 Every visible value on every facet is driven by a `--hof-*` CSS custom property.
 Override via raw CSS scoped to `.hof-facet`, or via the `hof_public_css_tokens`
-PHP filter. The **Tokens** admin screen provides a full visual editor.
+PHP filter. The **Styles** screen in the admin edits them, with a live preview.

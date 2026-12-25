@@ -101,7 +101,7 @@ final class MetaBoxTest extends TestCase {
 
     public function test_maps_taxonomy_field_to_taxonomy_facet(): void {
         $this->mockWpdb();
-        Functions\when( 'taxonomy_exists' )->justReturn( true );
+        Functions\when( 'get_taxonomy' )->justReturn( (object) [ 'object_type' => [ 'guide' ] ] );
         Functions\when( 'wp_count_terms' )->justReturn( 5 );
         $this->feedFields( [
             [ 'id' => 'genre', 'name' => 'Genre', 'type' => 'taxonomy', 'taxonomy' => 'genre' ],
@@ -117,7 +117,7 @@ final class MetaBoxTest extends TestCase {
 
     public function test_taxonomy_field_accepts_array_of_taxonomies(): void {
         $this->mockWpdb();
-        Functions\when( 'taxonomy_exists' )->justReturn( true );
+        Functions\when( 'get_taxonomy' )->justReturn( (object) [ 'object_type' => [ 'guide' ] ] );
         Functions\when( 'wp_count_terms' )->justReturn( 5 );
         $this->feedFields( [
             [ 'id' => 'genre', 'name' => 'Genre', 'type' => 'taxonomy', 'taxonomy' => [ 'genre', 'mood' ] ],
@@ -181,6 +181,25 @@ final class MetaBoxTest extends TestCase {
         self::assertSame( [], ( new MetaBox() )->suggest( [ [ 'name' => 'material' ] ] ) );
     }
 
+    public function test_skips_a_field_that_a_facet_with_another_name_reads(): void {
+        $this->mockWpdb();
+        $this->feedFields( [
+            [ 'id' => 'material', 'name' => 'Material', 'type' => 'select' ],
+        ] );
+
+        $existing = [ [ 'name' => 'fabric', 'kind' => 'meta', 'source' => 'material' ] ];
+        self::assertSame( [], ( new MetaBox() )->suggest( $existing ) );
+    }
+
+    public function test_a_suggestion_names_the_post_type_it_filters(): void {
+        $this->mockWpdb();
+        $this->feedFields( [
+            [ 'id' => 'material', 'name' => 'Material', 'type' => 'select' ],
+        ] );
+
+        self::assertSame( [ 'guide' ], array_column( ( new MetaBox() )->suggest(), 'post_type' ) );
+    }
+
     public function test_skips_fields_whose_meta_is_not_in_use(): void {
         $this->mockWpdb( false );
         $this->feedFields( [
@@ -203,13 +222,20 @@ final class MetaBoxTest extends TestCase {
         Functions\when( 'rwmb_get_registry' )->justReturn( $registry );
     }
 
+    /**
+     * A site with guides. The field lookup answers with the post type that has
+     * values for the field.
+     */
     private function mockWpdb( bool $metaInUse = true ): void {
+        Functions\when( 'get_post_types' )->justReturn( [ 'guide' => 'guide' ] );
+        Functions\when( 'get_option' )->justReturn( [ 'guide' ] );
         $wpdb = Mockery::mock();
+        $wpdb->posts    = 'wp_posts';
         $wpdb->postmeta = 'wp_postmeta';
         $wpdb->shouldReceive( 'prepare' )->andReturnUsing(
             static fn( $query, ...$args ) => $query
         );
-        $wpdb->shouldReceive( 'get_var' )->andReturn( $metaInUse ? '1' : null );
+        $wpdb->shouldReceive( 'get_var' )->andReturn( $metaInUse ? 'guide' : null );
         $GLOBALS['wpdb'] = $wpdb;
     }
 }

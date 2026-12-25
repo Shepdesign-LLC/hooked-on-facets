@@ -28,11 +28,10 @@ if ( ! function_exists( 'hof_divi_query_args' ) ) {
      *         if ( is_admin() || $q->is_main_query() ) {
      *             return;
      *         }
-     *         $args = hof_divi_query_args( $q->query_vars );
-     *         if ( isset( $args['post__in'] ) ) {
-     *             $q->set( 'post__in', $args['post__in'] );
+     *         foreach ( hof_divi_query_args( $q->query_vars ) as $name => $value ) {
+     *             $q->set( $name, $value );
      *         }
-     *     } );
+     *     }, 5 );
      *
      * When the request carries `?hof[*]` filter params, the returned args gain
      * a `post__in` of the matching IDs (or `[0]` when nothing matches, so the

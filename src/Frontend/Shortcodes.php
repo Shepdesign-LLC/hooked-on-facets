@@ -30,6 +30,19 @@ final class Shortcodes implements Bootable {
         add_shortcode( 'hof_reset',          [ $this, 'shortcode_reset' ] );
         add_shortcode( 'hof_active_filters', [ $this, 'shortcode_active_filters' ] );
         add_shortcode( 'hof_bin_button',     [ $this, 'shortcode_bin_button' ] );
+        add_filter( 'render_block_core/shortcode', [ $this, 'on_shortcode_block' ], 10, 2 );
+    }
+
+    /**
+     * In a block template WordPress fills in the shortcodes first, and only then
+     * puts paragraphs and line breaks into the block around them. That tears
+     * facets apart, so they are shown the way they were made.
+     *
+     * @param array<string, mixed> $block
+     */
+    public function on_shortcode_block( string $html, array $block ): string {
+        $made = (string) ( $block['innerHTML'] ?? '' );
+        return str_contains( $made, ' data-hof-' ) ? $made : $html;
     }
 
     /**
@@ -82,10 +95,10 @@ final class Shortcodes implements Bootable {
      * @param array<string, string>|string $atts
      */
     public function shortcode_results( $atts, ?string $content = null ): string {
-        return sprintf(
-            '<div class="hof-results" data-hof-results>%s</div>',
-            do_shortcode( (string) $content )
-        );
+        PageLists::set_in_results( true );
+        $list = do_shortcode( (string) $content );
+        PageLists::set_in_results( false );
+        return sprintf( '<div class="hof-results" data-hof-results>%s</div>', $list );
     }
 
     public function shortcode_active_filters( $atts ): string {
@@ -102,29 +115,13 @@ final class Shortcodes implements Bootable {
             'hof_reset'
         );
 
-        // Build a URL with all ?hof[*] params stripped — graceful fallback for
-        // no-JS users; JS hijacks the click to clear state in place.
-        $url = remove_query_arg( $this->hof_query_keys() );
+        // Where the link goes without JavaScript, which clears in place.
+        $url = PageAddress::with( [] );
 
         return sprintf(
             '<a class="hof-reset" data-hof-reset href="%s">%s</a>',
             esc_url( $url ),
             esc_html( $atts['label'] )
         );
-    }
-
-    /**
-     * Names of the ?hof* query args on this request. Only the keys are read,
-     * to strip them from the reset URL; the values are never used.
-     *
-     * @return string[]
-     */
-    private function hof_query_keys(): array {
-        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only: the keys build a reset link.
-        $keys = array_keys( $_GET );
-        return array_values( array_filter(
-            $keys,
-            static fn( $key ): bool => is_string( $key ) && str_starts_with( $key, 'hof' )
-        ) );
     }
 }

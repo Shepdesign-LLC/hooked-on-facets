@@ -110,7 +110,9 @@ final class SlugMapper implements SlugMapperInterface {
 
         $map = $this->build_map( $facet_name, (string) ( $def['kind'] ?? '' ) );
 
-        if ( function_exists( 'wp_cache_set' ) ) {
+        // Without its values every address with this facet is "not found", so
+        // what a failed query leaves is only good for this one request.
+        if ( function_exists( 'wp_cache_set' ) && ! Resolver::last_query_failed() ) {
             $ttl = (int) apply_filters( 'hof_slugmap_cache_ttl', 3600 );
             wp_cache_set( $key, $map ?? self::OVER_CAP, self::CACHE_GROUP, $ttl );
         }

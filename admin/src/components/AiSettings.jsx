@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
-import { IconSparkle, IconKey, IconCheck, IconAlertTriangle } from '@tabler/icons-react';
+import { useEffect, useRef, useState } from 'react';
+import { IconAlertTriangle, IconCheck } from '@tabler/icons-react';
+import { request } from '../api.js';
+import Notice from './ui/Notice.jsx';
 import Tip from './ui/Tip.jsx';
 
 // Providers Ask can talk to. Anthropic is the default: prompt caching keeps
 // each turn cheap and its models handle structured filter output well. The
 // list is what the UI knows about; which ones can be picked comes from the
 // server (`providers` on GET /ai-settings), so a provider only becomes
-// selectable once the installed HOF Pro supports it.
+// selectable once the installed Pro supports it.
 export const PROVIDERS = [
     { id: 'anthropic', label: 'Anthropic (recommended)', name: 'Anthropic', placeholder: 'sk-ant-api03-…' },
     { id: 'openai', label: 'OpenAI', name: 'OpenAI', placeholder: 'sk-…' },
@@ -16,102 +18,110 @@ export const PROVIDERS = [
 
 const PROVIDER_TIP =
     'Anthropic is the default because prompt caching keeps each turn cheap and the models handle structured filter ' +
-    'output well. Other providers become selectable when your version of HOF Pro supports them.';
+    'output well. Other providers become selectable when your version of Pro supports them.';
 
-// Bring-your-own-key admin panel. The key is sent once on save and never
-// echoed back — only a fingerprint (first 14 / last 6 chars) is returned by
-// GET /ai-settings so the admin can confirm which key is configured.
+const LEDE = (
+    <p className="hof-lede">
+        The Ask facet lets shoppers type what they want, like &quot;red shoes under $50&quot;, and turns it into
+        filters they can change. It answers through your own account with an AI provider. The key is stored on your
+        site, and shoppers&apos; browsers never see it.
+    </p>
+);
 
-export default function AiSettings({ bootstrap }) {
-    const [loading, setLoading] = useState(true);
-    const [config, setConfig]   = useState({ configured: false, fingerprint: '', model: '' });
+// { configured, fingerprint, model, provider?, providers? }. The key itself is
+// never sent back, only the fingerprint: its first 14 and last 6 characters.
+const getAiSettings = () => request('ai-settings');
+
+// Pro gives its reason for a refusal in `error`, WordPress in `message`.
+const saveAiSettings = async (changes) => {
+    const res = await request('ai-settings', { method: 'POST', body: JSON.stringify(changes), acceptErrorBody: true });
+    if (res.httpStatus) throw new Error(res.message || res.error || `The server answered ${res.httpStatus}.`);
+    return res;
+};
+
+// The Ask tab in Settings: which provider answers, and the key it is paid with.
+export default function AiSettings() {
+    const [config, setConfig] = useState(null);
+    const [loadError, setLoadError] = useState('');
     const [keyInput, setKeyInput] = useState('');
-    const [saving, setSaving]   = useState(false);
-    const [error, setError]     = useState('');
-    const [success, setSuccess] = useState('');
+    const [saving, setSaving] = useState(null); // what is being saved, or null
+    const [note, setNote] = useState(null); // { type, text }
+    const root = useRef(null);
+    const keyField = useRef(null);
 
-    const restUrl = bootstrap?.restUrl || '';
-    const nonce   = bootstrap?.nonce || '';
+    const load = () => {
+        setLoadError('');
+        getAiSettings().then(setConfig).catch((e) => setLoadError(e.message));
+    };
+    useEffect(load, []);
 
-    useEffect(() => {
-        (async () => {
-            try {
-                const res = await fetch(`${restUrl}ai-settings`, {
-                    headers: { 'X-WP-Nonce': nonce },
-                });
-                const data = await res.json();
-                setConfig(data);
-            } catch (e) {
-                setError('Could not load AI settings.');
-            } finally {
-                setLoading(false);
-            }
-        })();
-    }, [restUrl, nonce]);
-
-    const supported = Array.isArray(config.providers) && config.providers.length ? config.providers : ['anthropic'];
-    const provider = PROVIDERS.find((p) => p.id === (config.provider || 'anthropic')) || PROVIDERS[0];
-
-    const save = async (newKey, extra = {}) => {
-        setSaving(true);
-        setError('');
-        setSuccess('');
-        try {
-            const res = await fetch(`${restUrl}ai-settings`, {
-                method:  'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-WP-Nonce':   nonce,
-                },
-                body: JSON.stringify(newKey === null ? extra : { api_key: newKey, ...extra }),
-            });
-            if (!res.ok) {
-                const body = await res.json().catch(() => ({}));
-                throw new Error(body?.error || `HTTP ${res.status}`);
-            }
-            const data = await res.json();
-            setConfig(data);
-            setKeyInput('');
-            setSuccess(newKey === null ? 'Provider saved.' : newKey === '' ? 'Key cleared.' : 'Key saved.');
-        } catch (e) {
-            setError(e.message || 'Save failed.');
-        } finally {
-            setSaving(false);
-        }
+    // The button goes away when it is pressed, so the screen takes the focus.
+    const retry = () => {
+        root.current.focus();
+        load();
     };
 
-    if (loading) {
+    if (!config) {
         return (
-            <div className="hof-ai-settings">
-                <h2 className="hof-ai-settings-title">Ask</h2>
-                <p className="hof-ai-settings-status">Loading…</p>
+            <div className="hof-ai-settings" ref={root} tabIndex={-1}>
+                {LEDE}
+                {loadError ? (
+                    <Notice type="error" action={<button type="button" className="hof-btn hof-btn-sm" onClick={retry}>Try again</button>}>
+                        Could not load the Ask settings: {loadError}
+                    </Notice>
+                ) : (
+                    <p className="hof-ai-settings-status">Loading…</p>
+                )}
             </div>
         );
     }
 
+    const supported = Array.isArray(config.providers) && config.providers.length ? config.providers : ['anthropic'];
+    const chosen = (saving?.provider ?? config.provider) || 'anthropic';
+    const provider = PROVIDERS.find((p) => p.id === chosen) || PROVIDERS[0];
+    const key = keyInput.trim();
+
+    // One save at a time. The form stays usable, so the focus stays put. What
+    // the server refuses isn't kept: the choice goes back and the key stays typed.
+    const save = async (changes, done, after = () => {}) => {
+        if (saving) return;
+        setSaving(changes);
+        setNote(null);
+        try {
+            setConfig(await saveAiSettings(changes));
+            setNote({ type: 'success', text: done });
+            after();
+        } catch (e) {
+            setNote({ type: 'error', text: `Could not save: ${e.message}` });
+        } finally {
+            setSaving(null);
+        }
+    };
+
+    const saveKey = (e) => {
+        e.preventDefault();
+        if (key === '') return;
+        save({ api_key: key }, 'Key saved.', () => setKeyInput((now) => (now.trim() === key ? '' : now)));
+    };
+
+    // Clear key disappears with the key, so the empty field takes the focus.
+    const clearKey = () => {
+        if (saving || !window.confirm('Clear the key? Ask stops answering shoppers until you save a new one.')) return;
+        save({ api_key: '' }, 'Key cleared.', () => keyField.current?.focus());
+    };
+
     return (
-        <div className="hof-ai-settings">
-            <header className="hof-ai-settings-header">
-                <span className="hof-ai-settings-icon"><IconSparkle size={20} stroke={1.75} /></span>
-                <div>
-                    <h2 className="hof-ai-settings-title">Ask</h2>
-                    <p className="hof-ai-settings-sub">
-                        Powers the conversational <em>Ask</em> facet — turning natural-language requests
-                        like <em>"red shoes under $50"</em> into editable filter chips via the Anthropic API.
-                        Bring your own key — it's stored on this site and never sent to the browser or
-                        shared with hooked on facets.
-                    </p>
-                </div>
-            </header>
+        <div className="hof-ai-settings" ref={root} tabIndex={-1}>
+            {LEDE}
 
             <section className="hof-ai-settings-section">
                 <h3 className="hof-ai-settings-section-title">API key</h3>
                 {config.configured ? (
                     <div className="hof-ai-settings-row hof-ai-settings-row--ok">
-                        <span className="hof-ai-settings-row-icon"><IconCheck size={16} stroke={2} /></span>
+                        <span className="hof-ai-settings-row-icon"><IconCheck size={16} stroke={1.75} aria-hidden="true" /></span>
                         <div>
                             <p className="hof-ai-settings-row-line">
-                                Configured. Key fingerprint: <code>{config.fingerprint}</code>
+                                A key is saved: <code>{config.fingerprint}</code>
                             </p>
                             <p className="hof-ai-settings-row-sub">
                                 Model: <code>{config.model}</code>
@@ -120,23 +130,23 @@ export default function AiSettings({ bootstrap }) {
                     </div>
                 ) : (
                     <div className="hof-ai-settings-row hof-ai-settings-row--warn">
-                        <span className="hof-ai-settings-row-icon"><IconAlertTriangle size={16} stroke={2} /></span>
+                        <span className="hof-ai-settings-row-icon"><IconAlertTriangle size={16} stroke={1.75} aria-hidden="true" /></span>
                         <p className="hof-ai-settings-row-line">
-                            No key configured. The Ask endpoint will return <code>no_api_key</code> until you save one.
+                            No key saved yet. Ask can&apos;t answer shoppers until you save one.
                         </p>
                     </div>
                 )}
 
                 <div className="hof-ai-settings-input-row">
-                    <label className="hof-ai-settings-label" htmlFor="hof-ai-provider">
-                        Provider<Tip text={PROVIDER_TIP} />
-                    </label>
+                    <div className="hof-ai-settings-label">
+                        <label htmlFor="hof-ai-provider">Provider</label>
+                        <Tip text={PROVIDER_TIP} />
+                    </div>
                     <select
                         id="hof-ai-provider"
                         className="hof-input"
                         value={provider.id}
-                        disabled={saving}
-                        onChange={(e) => save(null, { provider: e.target.value })}
+                        onChange={(e) => save({ provider: e.target.value }, 'Provider saved.')}
                     >
                         {PROVIDERS.map((p) => (
                             <option key={p.id} value={p.id} disabled={!supported.includes(p.id)}>
@@ -146,55 +156,59 @@ export default function AiSettings({ bootstrap }) {
                     </select>
                 </div>
 
-                <div className="hof-ai-settings-input-row">
+                <form className="hof-ai-settings-input-row" onSubmit={saveKey}>
                     <label className="hof-ai-settings-label" htmlFor="hof-ai-key">
                         {config.configured ? 'Replace with a new key' : `Paste your ${provider.name} API key`}
                     </label>
-                    <div className="hof-ai-settings-input-wrap">
-                        <span className="hof-ai-settings-input-icon"><IconKey size={16} stroke={1.75} /></span>
-                        <input
-                            id="hof-ai-key"
-                            type="password"
-                            autoComplete="off"
-                            spellCheck="false"
-                            className="hof-ai-settings-input"
-                            placeholder={provider.placeholder}
-                            value={keyInput}
-                            onChange={(e) => setKeyInput(e.target.value)}
-                            disabled={saving}
-                        />
-                    </div>
+                    <input
+                        id="hof-ai-key"
+                        ref={keyField}
+                        type="password"
+                        autoComplete="off"
+                        spellCheck="false"
+                        className="hof-input"
+                        placeholder={provider.placeholder}
+                        value={keyInput}
+                        onChange={(e) => setKeyInput(e.target.value)}
+                    />
                     <div className="hof-ai-settings-actions">
                         <button
-                            type="button"
-                            className="hof-ai-settings-btn hof-ai-settings-btn--primary"
-                            disabled={saving || keyInput.trim() === ''}
-                            onClick={() => save(keyInput.trim())}
+                            type="submit"
+                            className="hof-btn hof-btn-primary"
+                            aria-disabled={Boolean(saving) || key === ''}
                         >
-                            {saving ? 'Saving…' : 'Save key'}
+                            {saving?.api_key ? 'Saving…' : 'Save key'}
                         </button>
                         {config.configured && (
                             <button
                                 type="button"
-                                className="hof-ai-settings-btn hof-ai-settings-btn--ghost"
-                                disabled={saving}
-                                onClick={() => save('')}
+                                className="hof-btn hof-btn-danger"
+                                aria-disabled={Boolean(saving)}
+                                onClick={clearKey}
                             >
-                                Clear key
+                                {saving?.api_key === '' ? 'Clearing…' : 'Clear key'}
                             </button>
                         )}
                     </div>
-                    {error && <p className="hof-ai-settings-msg hof-ai-settings-msg--error">{error}</p>}
-                    {success && <p className="hof-ai-settings-msg hof-ai-settings-msg--ok">{success}</p>}
-                </div>
+                </form>
+                {note && <Notice type={note.type}>{note.text}</Notice>}
             </section>
 
             <section className="hof-ai-settings-section">
-                <h3 className="hof-ai-settings-section-title">Cost &amp; privacy</h3>
+                <h3 className="hof-ai-settings-section-title">Cost and privacy</h3>
                 <ul className="hof-ai-settings-list">
-                    <li>Each turn of an ask calls Anthropic and counts against your account credits. Typical cost: ~$0.0001–0.0005 per turn on Haiku 4.5.</li>
-                    <li>The user's free-text turn (plus the constraints they've already accepted) is sent to Anthropic along with your facet schema. Customer products and PII are not sent.</li>
-                    <li>You can revoke or rotate the key at <code>console.anthropic.com</code> at any time. Rotation only requires saving the new key here.</li>
+                    <li>
+                        Each question is one request to {provider.name}, paid from your account there.
+                        {provider.id === 'anthropic' && ' On Haiku 4.5 that is usually $0.0001 to $0.0005.'}
+                    </li>
+                    <li>
+                        What the shopper typed, the filters they already have and your facets with their values are
+                        sent to {provider.name}. Nothing else about the shopper is.
+                    </li>
+                    <li>
+                        You can replace or withdraw the key in your {provider.name} account at any time. Save the new
+                        one here.
+                    </li>
                 </ul>
             </section>
         </div>

@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useLayoutEffect, useRef } from 'react';
 import {
     IconArrowDown,
     IconArrowUp,
@@ -14,14 +14,8 @@ import {
     groupFacets,
     sourceLabel,
 } from '../lib/facets.js';
-
-const STATUS = {
-    indexed:  { className: 'hof-pill hof-pill-good', label: 'Indexed' },
-    indexing: { className: 'hof-pill hof-pill-busy', label: 'Indexing' },
-    pending:  { className: 'hof-pill',               label: 'Not indexed' },
-};
-
-const nf = new Intl.NumberFormat('en-US');
+import { fmt } from '../lib/format.js';
+import StatusPill from './ui/StatusPill.jsx';
 
 export default function FacetsList({
     facets,
@@ -33,8 +27,25 @@ export default function FacetsList({
     onDuplicate,
     onDelete,
     onMove,
+    savedNames,
+    availableDisplays,
 }) {
     const groups = groupFacets(facets, stats);
+
+    // A row is its slug, wherever it stands. Slugs can repeat or be empty until
+    // they are fixed, so the repeats are numbered.
+    const seen = new Map();
+    const rowKey = ({ name }) => {
+        seen.set(name, (seen.get(name) || 0) + 1);
+        return `${name}#${seen.get(name)}`;
+    };
+
+    // The arrow pressed last, so the keyboard can follow the facet it moved.
+    const pressed = useRef(null);
+    const move = (entries, pos, step) => {
+        pressed.current = { facet: entries[pos].facet, step };
+        onMove(entries[pos].index, entries[pos + step].index);
+    };
 
     return (
         <div className="hof-facets-list">
@@ -84,23 +95,26 @@ export default function FacetsList({
                                             <span className="hof-table-group-name">{group.label}</span>
                                             <span className="hof-table-group-meta">
                                                 {' '}· {group.slug || 'no post type'}
-                                                {group.items !== null && ` · ${nf.format(group.items)} items`}
+                                                {group.items !== null && ` · ${fmt(group.items)} ${group.items === 1 ? 'item' : 'items'}`}
                                             </span>
                                         </td>
                                     </tr>
                                     {group.entries.map(({ facet, index }, pos) => (
                                         <FacetRow
-                                            key={`${facet.name}-${index}`}
+                                            key={rowKey(facet)}
                                             facet={facet}
                                             facets={facets}
                                             stats={stats}
+                                            savedNames={savedNames}
+                                            availableDisplays={availableDisplays}
                                             first={pos === 0}
                                             last={pos === group.entries.length - 1}
+                                            pressed={pressed}
                                             onOpen={() => onOpen(index)}
                                             onDuplicate={() => onDuplicate(index)}
                                             onDelete={() => onDelete(index)}
-                                            onUp={() => onMove(index, group.entries[pos - 1].index)}
-                                            onDown={() => onMove(index, group.entries[pos + 1].index)}
+                                            onUp={() => move(group.entries, pos, -1)}
+                                            onDown={() => move(group.entries, pos, 1)}
                                         />
                                     ))}
                                 </Fragment>
@@ -110,20 +124,38 @@ export default function FacetsList({
                 </div>
             )}
 
-            <p className="hof-note">
-                Grouped by what the facet applies to. Search and Ask work across every post type
-                you index, which is why they sit at the top.
-            </p>
+            {facets.length > 0 && (
+                <p className="hof-note">
+                    Facets are grouped by the post type they filter, with Search and Ask first because they
+                    cover every type.
+                </p>
+            )}
         </div>
     );
 }
 
-function FacetRow({ facet, facets, stats, first, last, onOpen, onDuplicate, onDelete, onUp, onDown }) {
+function FacetRow({
+    facet, facets, stats, savedNames, availableDisplays, first, last, pressed,
+    onOpen, onDuplicate, onDelete, onUp, onDown,
+}) {
+    const name = facet.label || facet.name || 'untitled facet';
     const issues = validateFacet(facet, facets);
     const invalid = Object.keys(issues).length > 0;
     const issueSummary = Object.values(issues).join(' · ');
     const values = facetValues(facet, stats);
-    const status = STATUS[facetStatus(facet, stats)] || STATUS.pending;
+    const status = facetStatus(facet, stats, savedNames, availableDisplays);
+
+    // After a move the keyboard belongs on the same arrow of this facet, or on
+    // the other one: at the end of its group the arrow just pressed is disabled,
+    // and a disabled button drops the focus to the page.
+    const up = useRef(null);
+    const down = useRef(null);
+    useLayoutEffect(() => {
+        if (pressed.current?.facet !== facet) return;
+        const [same, other] = pressed.current.step < 0 ? [up, down] : [down, up];
+        pressed.current = null;
+        (same.current.disabled ? other : same).current.focus();
+    });
 
     // The whole row opens the editor; the action buttons stop the click so
     // they don't also navigate.
@@ -143,41 +175,43 @@ function FacetRow({ facet, facets, stats, first, last, onOpen, onDuplicate, onDe
                     className="hof-row-open"
                     onClick={(e) => { e.stopPropagation(); onOpen(); }}
                 >
-                    <span className="hof-row-name">{facet.label || facet.name || <em>(unnamed)</em>}</span>
+                    <span className="hof-row-name">{facet.label || facet.name || 'Untitled'}</span>
                     <span className="hof-row-slug hof-mono">{facet.name}</span>
                 </button>
                 {invalid && (
                     <span
                         className="hof-row-invalid"
+                        role="img"
                         title={issueSummary}
                         aria-label={`Invalid: ${issueSummary}`}
                     >
-                        <IconAlertTriangle size={13} stroke={1.75} aria-hidden="true" />
+                        <IconAlertTriangle size={14} stroke={1.75} aria-hidden="true" />
                     </span>
                 )}
             </td>
-            <td><span className="hof-chip">{displayLabel(facet.display)}</span></td>
-            <td>{sourceLabel(facet)}</td>
-            <td className="hof-num">{values === null ? '—' : nf.format(values)}</td>
-            <td>
-                <span className={status.className}><i aria-hidden="true" />{status.label}</span>
+            <td data-label="Type"><span className="hof-chip">{displayLabel(facet.display)}</span></td>
+            <td data-label="Source" className="hof-row-source">{sourceLabel(facet) || '-'}</td>
+            <td data-label="Values" className="hof-num">{fmt(values)}</td>
+            <td data-label="Status">
+                {/* Only the index knows how a saved facet stands, so say nothing until it has answered. */}
+                {status === 'pending' && !stats ? '-' : <StatusPill status={status} percent={stats?.background?.percent} />}
             </td>
             <td className="hof-row-actions">
-                <button type="button" className="hof-icon-btn" title="Move up" aria-label="Move up"
+                <button ref={up} type="button" className="hof-icon-btn" title={`Move ${name} up`} aria-label={`Move ${name} up`}
                     disabled={first} onClick={stop(onUp)}>
-                    <IconArrowUp size={13} stroke={1.75} aria-hidden="true" />
+                    <IconArrowUp size={14} stroke={1.75} aria-hidden="true" />
                 </button>
-                <button type="button" className="hof-icon-btn" title="Move down" aria-label="Move down"
+                <button ref={down} type="button" className="hof-icon-btn" title={`Move ${name} down`} aria-label={`Move ${name} down`}
                     disabled={last} onClick={stop(onDown)}>
-                    <IconArrowDown size={13} stroke={1.75} aria-hidden="true" />
+                    <IconArrowDown size={14} stroke={1.75} aria-hidden="true" />
                 </button>
-                <button type="button" className="hof-icon-btn" title="Duplicate facet" aria-label="Duplicate facet"
+                <button type="button" className="hof-icon-btn" title={`Duplicate ${name}`} aria-label={`Duplicate ${name}`}
                     onClick={stop(onDuplicate)}>
-                    <IconCopy size={13} stroke={1.75} aria-hidden="true" />
+                    <IconCopy size={14} stroke={1.75} aria-hidden="true" />
                 </button>
-                <button type="button" className="hof-icon-btn hof-icon-btn-danger" title="Delete facet" aria-label="Delete facet"
+                <button type="button" className="hof-icon-btn hof-icon-btn-danger" title={`Delete ${name}`} aria-label={`Delete ${name}`}
                     onClick={stop(onDelete)}>
-                    <IconX size={13} stroke={1.75} aria-hidden="true" />
+                    <IconX size={14} stroke={1.75} aria-hidden="true" />
                 </button>
             </td>
         </tr>

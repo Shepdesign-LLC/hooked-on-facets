@@ -231,7 +231,7 @@ final class RestController implements Bootable {
         if ( ! $this->woocommerce || ! $this->woocommerce->is_active() ) {
             return new \WP_REST_Response( [
                 'available' => false,
-                'reason'    => 'WooCommerce not active on this site.',
+                'reason'    => 'WooCommerce is not active on your site.',
                 'facets'    => [],
             ], 200 );
         }
@@ -246,7 +246,7 @@ final class RestController implements Bootable {
         if ( ! $this->acf || ! $this->acf->is_active() ) {
             return new \WP_REST_Response( [
                 'available' => false,
-                'reason'    => 'Advanced Custom Fields not active on this site.',
+                'reason'    => 'Advanced Custom Fields is not active on your site.',
                 'facets'    => [],
             ], 200 );
         }
@@ -261,7 +261,7 @@ final class RestController implements Bootable {
         if ( ! $this->metabox || ! $this->metabox->is_active() ) {
             return new \WP_REST_Response( [
                 'available' => false,
-                'reason'    => 'Meta Box not active on this site.',
+                'reason'    => 'Meta Box is not active on your site.',
                 'facets'    => [],
             ], 200 );
         }
@@ -276,7 +276,7 @@ final class RestController implements Bootable {
         if ( ! $this->pods || ! $this->pods->is_active() ) {
             return new \WP_REST_Response( [
                 'available' => false,
-                'reason'    => 'Pods not active on this site.',
+                'reason'    => 'Pods is not active on your site.',
                 'facets'    => [],
             ], 200 );
         }
@@ -297,7 +297,7 @@ final class RestController implements Bootable {
             'settings'    => $this->seo->settings(),
             'pretty_urls' => [
                 'enabled'   => $pretty['enabled'],
-                'base'      => $pretty['base'],
+                'base'      => \HookedOnFacets\Routing\Slug::readable( $pretty['base'] ),
                 'available' => \HookedOnFacets\Routing\PrettyUrls::available(),
                 'warning'   => \HookedOnFacets\Routing\PrettyUrls::base_collision_warning( $pretty['base'] ),
             ],
@@ -349,28 +349,15 @@ final class RestController implements Bootable {
         return new \WP_REST_Response( $this->recorder ? $this->recorder->snapshot() : [], 200 );
     }
 
-    /**
-     * Fixed-window per-IP rate limiter backed by transients. Returns true when
-     * the caller has already used its allowance for the current window. Used to
-     * protect public, expensive endpoints (/ask, /visual-dna) from anonymous abuse.
-     *
-     * The window's reset time is anchored at its first hit and stored alongside
-     * the counter, and the transient TTL is set to the *remaining* window on
-     * each increment. Anchoring matters: passing the full window as the TTL on
-     * every hit would let steady under-limit traffic keep the window alive
-     * indefinitely, accumulating hits until a caller far below the per-window
-     * rate got blocked. A bare-int value (written by the pre-anchor version of
-     * this limiter) carries no anchor, so it is treated as a fresh window.
-     *
-     * The get-then-set is not atomic; a small burst can slip through under
-     * concurrency, which is acceptable for abuse mitigation on these endpoints.
-     */
     public function list_facets( \WP_REST_Request $request ): \WP_REST_Response {
-        $facets = (array) get_option( Indexer::OPTION_FACETS, [] );
+        $facets = array_values( array_filter( (array) get_option( Indexer::OPTION_FACETS, [] ), 'is_array' ) );
+        if ( ! current_user_can( 'manage_options' ) ) {
+            // Where the values come from, such as the name of a private field,
+            // is nobody else's business.
+            $facets = array_map( static fn( array $f ): array => array_diff_key( $f, [ 'source' => 1, 'kind' => 1 ] ), $facets );
+        }
 
-        return new \WP_REST_Response( [
-            'facets' => array_values( $facets ),
-        ], 200 );
+        return new \WP_REST_Response( [ 'facets' => $facets ], 200 );
     }
 
     public function save_facets( \WP_REST_Request $request ): \WP_REST_Response {
@@ -379,19 +366,37 @@ final class RestController implements Bootable {
             return new \WP_REST_Response( [ 'message' => 'Invalid facets payload.' ], 400 );
         }
 
-        $clean    = $this->sanitize_facets( $raw );
-        $previous = (array) get_option( Indexer::OPTION_FACETS, [] );
-        update_option( Indexer::OPTION_FACETS, $clean, true );
+        // The screen sends its whole list, so a page opened before somebody
+        // else's change would undo it. A script may leave the revision out.
+        $revision = (string) $request->get_param( 'revision' );
+        if ( $revision !== '' && $revision !== $this->indexer->facets_revision() ) {
+            return new \WP_REST_Response( [
+                'code'    => 'hof_facets_changed',
+                'message' => __( 'These facets were changed in another tab or by someone else, so nothing was saved. Reload the page to get their version, then make your change again.', 'hooked-on-facets' ),
+            ], 409 );
+        }
 
-        // A changed source means the index is stale for that facet. A reindex
-        // truncates the live index, so it is never started implicitly: report
-        // it and let the admin choose when to rebuild.
-        $reindex = Indexer::facets_need_reindex( $previous, $clean ) ? 'needed' : 'none';
+        $clean = $this->sanitize_facets( $raw );
+        if ( $raw !== [] && $clean === [] ) {
+            return new \WP_REST_Response( [ 'message' => __( 'None of these facets could be read, so nothing was saved.', 'hooked-on-facets' ) ], 400 );
+        }
+        foreach ( $clean as $facet ) {
+            if ( strlen( $facet['name'] ) > Indexer::MAX_SLUG ) {
+                return new \WP_REST_Response( [ 'message' => sprintf(
+                    /* translators: 1: name of a facet, 2: number of characters */
+                    __( 'The slug of "%1$s" is longer than %2$d characters, so nothing was saved. Shorten it, then save again.', 'hooked-on-facets' ),
+                    $facet['label'] !== '' ? $facet['label'] : $facet['name'],
+                    Indexer::MAX_SLUG
+                ) ], 400 );
+            }
+        }
+        $stale = $this->indexer->save_facets( $clean );
 
         return new \WP_REST_Response( [
-            'facets'  => $clean,
-            'saved'   => true,
-            'reindex' => $reindex,
+            'facets'   => $clean,
+            'saved'    => true,
+            'reindex'  => $stale ? 'needed' : 'none',
+            'revision' => $this->indexer->facets_revision(),
         ], 200 );
     }
 
@@ -428,6 +433,14 @@ final class RestController implements Bootable {
             }
 
             $post_type = isset( $def['post_type'] ) ? sanitize_key( (string) $def['post_type'] ) : '';
+            $settings  = $this->sanitize_settings( $def['settings'] ?? null, $display );
+
+            // Relationship fields store IDs. What they point at decides what is
+            // indexed, so it is kept whatever the display's own settings are.
+            $resolve = is_array( $def['settings'] ?? null ) ? ( $def['settings']['resolve'] ?? null ) : null;
+            if ( $kind === 'meta' && in_array( $resolve, Indexer::RESOLVE_KINDS, true ) ) {
+                $settings['resolve'] = $resolve;
+            }
 
             $clean[]       = [
                 'name'     => $name,
@@ -435,7 +448,7 @@ final class RestController implements Bootable {
                 'source'   => isset( $def['source'] ) ? sanitize_text_field( (string) $def['source'] ) : '',
                 'kind'     => $kind,
                 'display'  => $display,
-                'settings' => $this->sanitize_settings( $def['settings'] ?? null, $display ),
+                'settings' => $settings,
             ] + ( $post_type !== '' ? [ 'post_type' => $post_type ] : [] );
             $seen[ $name ] = true;
         }
@@ -533,8 +546,10 @@ final class RestController implements Bootable {
         $deck_depth = isset( $raw['deckDepth'] ) ? max( 1, min( 10, (int) $raw['deckDepth'] ) ) : null;
 
         // match = 'all' turns a multi-value facet into AND-within-facet (an
-        // object must carry every selected value); 'any' (default) is OR.
-        $match = isset( $raw['match'] ) && in_array( (string) $raw['match'], [ 'any', 'all' ], true ) ? (string) $raw['match'] : null;
+        // object must carry every selected value); 'any' (default) is OR. A type
+        // without that choice doesn't keep one from the type it had before.
+        $has_match = in_array( $display, Resolver::MATCH_ALL_DISPLAYS, true );
+        $match     = $has_match && isset( $raw['match'] ) && in_array( (string) $raw['match'], [ 'any', 'all' ], true ) ? (string) $raw['match'] : null;
 
         $out = array_filter( [
             'variant'   => $variant,
@@ -632,7 +647,11 @@ final class RestController implements Bootable {
         ignore_user_abort( true );
 
         $started = microtime( true );
-        $count   = $this->indexer->reindex_all();
+        try {
+            $count = $this->indexer->reindex_all();
+        } catch ( \RuntimeException ) {
+            return new \WP_REST_Response( [ 'message' => $this->indexer->background_state()['error'] ], 500 );
+        }
         $elapsed = microtime( true ) - $started;
 
         $stats = $this->collect_index_stats();
@@ -679,7 +698,14 @@ final class RestController implements Bootable {
         }
 
         $selection = $request->get_param( 'selection' );
-        $result    = ( new FacetPreview( $this->indexer ) )->run( $clean[0], is_array( $selection ) ? $selection : [], 12 );
+        try {
+            $result = ( new FacetPreview( $this->indexer ) )->run( $clean[0], is_array( $selection ) ? $selection : [], 12 );
+        } catch ( \RuntimeException $e ) {
+            return new \WP_REST_Response( [
+                /* translators: %s: technical error message */
+                'message' => sprintf( __( 'No preview, because the database did not answer: %s', 'hooked-on-facets' ), $e->getMessage() ),
+            ], 500 );
+        }
 
         return new \WP_REST_Response( $result, 200 );
     }
@@ -689,12 +715,29 @@ final class RestController implements Bootable {
     }
 
     public function save_tokens( \WP_REST_Request $request ): \WP_REST_Response {
-        return new \WP_REST_Response( DesignTokens::save( [
+        $css = (string) $request->get_param( 'custom_css' );
+        if ( strlen( $css ) > DesignTokens::MAX_CSS_BYTES ) {
+            return new \WP_REST_Response( [
+                'message' => sprintf(
+                    /* translators: 1: size of the CSS in KB, 2: the limit in KB */
+                    __( 'Your custom CSS is %1$s KB and the limit is %2$s KB, so nothing was saved. Move some of it to your theme.', 'hooked-on-facets' ),
+                    number_format_i18n( strlen( $css ) / 1000, 1 ),
+                    number_format_i18n( DesignTokens::MAX_CSS_BYTES / 1000 )
+                ),
+            ], 400 );
+        }
+
+        $saved = DesignTokens::save( [
             'tokens'     => $request->get_param( 'tokens' ),
-            'custom_css' => $request->get_param( 'custom_css' ),
+            'custom_css' => $css,
             'scope'      => $request->get_param( 'scope' ),
             'facet'      => $request->get_param( 'facet' ),
-        ] ) + [ 'saved' => true ], 200 );
+        ] );
+        if ( $saved === null ) {
+            return new \WP_REST_Response( [ 'message' => __( 'The database refused the change, so nothing was saved.', 'hooked-on-facets' ) ], 500 );
+        }
+
+        return new \WP_REST_Response( $saved + [ 'saved' => true ], 200 );
     }
 
     public function list_post_types( \WP_REST_Request $request ): \WP_REST_Response {
@@ -721,6 +764,7 @@ final class RestController implements Bootable {
     }
 
     public function indexer_stats( \WP_REST_Request $request ): \WP_REST_Response {
+        $this->indexer->nudge_background_job();
         $facets = array_values( (array) get_option( Indexer::OPTION_FACETS, [] ) );
         return new \WP_REST_Response( ( new IndexerStats( $this->indexer ) )->snapshot( $facets ), 200 );
     }
@@ -735,7 +779,7 @@ final class RestController implements Bootable {
     /**
      * Snapshot of the index table for the admin Indexer view.
      *
-     * @return array{rows: int, objects: int, by_facet: array<int, array{name: string, rows: int, objects: int}>}
+     * @return array{rows: int, objects: int, by_facet: array<int, array{name: string, rows: int, objects: int}>, stale: bool}
      */
     private function collect_index_stats(): array {
         global $wpdb;
@@ -770,6 +814,7 @@ final class RestController implements Bootable {
             'rows'     => $rows,
             'objects'  => $objects,
             'by_facet' => $by_facet,
+            'stale'    => $this->indexer->is_stale(),
         ];
     }
 }

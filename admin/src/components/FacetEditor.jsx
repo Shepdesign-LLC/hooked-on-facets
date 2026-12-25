@@ -1,22 +1,15 @@
-import { useEffect, useState } from 'react';
-import { validateFacet } from '../validation.js';
+import { useEffect, useRef, useState } from 'react';
+import { fitSlug, validateFacet } from '../validation.js';
 import { getSources } from '../api.js';
-import { orderPostTypes, postTypeOf } from '../lib/facets.js';
-import {
-    SOURCE_GROUPS,
-    TYPES,
-    VIEW_TYPES,
-    explainer,
-    findSource,
-    sourceId,
-    sourceOptionLabel,
-    sourcePatch,
-    typeState,
-} from '../lib/sources.js';
+import { docUrl } from '../lib/help.js';
+import { orderPostTypes, postTypeLabel, postTypeOf, switchedOff } from '../lib/facets.js';
+import { TYPES, VIEW_TYPES, findSource, fitReason, sourcePatch, typeState } from '../lib/sources.js';
+import useTries from '../lib/useTries.js';
 import Tip from './ui/Tip.jsx';
 import LivePreview from './editor/LivePreview.jsx';
 import PlaceIt from './editor/PlaceIt.jsx';
-import { BehaviorFields, COLOR_TARGETS, DisplayFields } from './editor/TypeSettings.jsx';
+import SourceFields from './editor/SourceFields.jsx';
+import { BehaviorFields, COLOR_TARGETS, DisplayFields, MULTI_VALUE, Seg } from './editor/TypeSettings.jsx';
 
 const TIPS = {
     appliesTo:
@@ -26,16 +19,8 @@ const TIPS = {
     type: "How the facet looks and behaves on the page. Greyed types don't fit this source; the reason is written on each one.",
 };
 
-const KINDS = [
-    { value: 'taxonomy', label: 'Taxonomy', hint: 'e.g. product_cat, category, product_tag' },
-    { value: 'meta',     label: 'Post meta', hint: 'e.g. _price, _stock_status' },
-    { value: 'field',    label: 'Post field', hint: 'e.g. post_title, post_author' },
-];
-
-const DOCS = 'https://hookedonfacets.com/docs';
-
 const slugify = (raw) =>
-    String(raw || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+    fitSlug(String(raw || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+/, '')).replace(/_+$/, '');
 
 const sanitizeSlug = (raw) => String(raw || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
 
@@ -45,12 +30,13 @@ const isObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
 // fresh one loads, so counts never go stale but the picker never flashes empty.
 const catalogCache = new Map();
 
-function useSources(postType) {
+function useSources(postType, saved) {
     const [state, setState] = useState(() => ({
         sources: catalogCache.get(postType) || null,
         loading: !!postType && !catalogCache.has(postType),
         error: null,
     }));
+    const [tries, again] = useTries(state.error, saved);
 
     useEffect(() => {
         if (!postType) {
@@ -67,79 +53,139 @@ function useSources(postType) {
                 if (live) setState({ sources, loading: false, error: null });
             })
             .catch((e) => {
-                if (live) setState({ sources: cached, loading: false, error: e?.message || 'Could not load sources' });
+                if (live) setState({ sources: cached, loading: false, error: e.message });
             });
         return () => { live = false; };
-    }, [postType]);
+    }, [postType, tries]);
 
-    return state;
+    return { ...state, again };
 }
 
-export default function FacetEditor({
+/**
+ * One facet's editor. It remembers things about the facet it opened with, such
+ * as the source before Pagination, so another facet starts anew.
+ *
+ * `postTypes`: the indexed ones, null until the index stats have loaded.
+ * `saved`: the facets on the site, a new list after every save.
+ * `savedSlug`: the slug this facet has there right now, '' while it is new.
+ */
+export default function FacetEditor(props) {
+    return <Editor key={(props.allFacets || []).indexOf(props.facet)} {...props} />;
+}
+
+function Editor({
     facet,
     onChange,
     onDelete,
     allFacets = [],
     availableDisplays = null,
     postTypes = [],
+    saved = null,
+    savedSlug = '',
     stats = null,
     onOpenTokens = null,
 }) {
     const settings = isObject(facet.settings) ? facet.settings : {};
     const update = (patch) => onChange({ settings: { ...settings, ...patch } });
     const issues = validateFacet(facet, allFacets);
-    const isView = VIEW_TYPES.has(facet.display);
+    // A facet stored with a source that its type doesn't read. No field shows it.
+    const typeIssue = VIEW_TYPES.has(facet.display) && issues.kind;
 
     const postType = postTypeOf(facet, stats);
-    const { sources, loading, error } = useSources(postType);
+    const { sources, loading, error, again } = useSources(postType, saved);
     const source = findSource(sources, facet);
-    const noun = (postTypes.find((p) => p.slug === postType)?.label || 'items').toLowerCase();
+    const typeLabel = postTypes?.find((p) => p.slug === postType)?.label || '';
+    // The post type of an older facet is only known once the index stats are.
+    const unknownType = postTypes === null && !postType;
 
     const colorTargetFacets = allFacets.filter((f) => COLOR_TARGETS.has(f.display) && f.name !== facet.name);
-    const kindDef = KINDS.find((k) => k.value === facet.kind) || KINDS[0];
 
     // Applies to: an indexed post type, plus the facet's own if it isn't one
     // (a saved facet for a type since switched off must stay visible).
     const ptOptions = orderPostTypes(
-        postTypes.some((p) => p.slug === postType) || !postType
+        !postTypes || !postType || typeLabel
             ? postTypes
-            : [...postTypes, { slug: postType, label: postType }]
+            : [...postTypes, { slug: postType, label: postTypeLabel(postType, stats) || postType }]
     );
 
+    // The index knows an older facet's post type only by its slug, so write the
+    // post type down before the slug changes.
+    const slugPatch = (name) => (facet.post_type || !postType ? { name } : { name, post_type: postType });
+
     const setName = (value) => {
-        const patch = { label: value };
-        // Keep the slug following the name until the slug is edited by hand.
-        if (!facet.name || facet.name === slugify(facet.label)) patch.name = slugify(value);
-        onChange(patch);
+        // Pages, blocks and shared links ask for the slug, so it only follows the
+        // name of a new facet, until someone edits it by hand.
+        const follows = !savedSlug && (!facet.name || facet.name === slugify(facet.label));
+        onChange({ label: value, ...(follows && slugPatch(slugify(value))) });
     };
+
+    // What the facet read before a type that reads nothing, so that looking at
+    // Pagination costs nothing.
+    const earlier = useRef(null);
+    // Any or All, as it was with the last type that has that choice. A matrix has
+    // its own: it starts with All, and nothing in here can set it to Any.
+    const lastMatch = useRef({});
+    const opened = useRef(facet);
 
     const choosePostType = (slug) => {
         if (slug === postType) return;
+        // A facet from an older version, or a suggestion, may have none yet.
+        if (!postType) {
+            onChange({ post_type: slug });
+            return;
+        }
         // A source belongs to one post type, so changing it starts the source over.
+        earlier.current = null;
+        lastMatch.current = {};
         onChange({ post_type: slug, kind: 'taxonomy', source: '', display: 'checkbox', settings: {} });
+    };
+
+    // The button goes away when it is pressed, so the heading takes the focus.
+    const sourceHeading = useRef(null);
+    const loadSources = () => {
+        sourceHeading.current.focus();
+        again();
     };
 
     const chooseSource = (id) => {
         const src = (sources || []).find((s) => s.id === id);
-        if (src) onChange(sourcePatch(src, facet, availableDisplays));
+        if (!src) return;
+        lastMatch.current = {};
+        onChange(sourcePatch(src, facet, availableDisplays, allFacets.map((f) => f.name)));
+    };
+
+    /**
+     * A source entered by hand. `resolve` says what the IDs in a relationship
+     * field point at, and leaves the facet empty on any other source. So it goes
+     * with the old one, unless the new one is known to need it.
+     */
+    const nameSource = (patch) => {
+        const next = { kind: facet.kind, source: facet.source, ...patch };
+        const known = findSource(sources, next)?.template || findSource([opened.current], next);
+        const { resolve: old, ...rest } = settings;
+        const resolve = known?.settings?.resolve;
+        onChange({ ...patch, settings: resolve ? { ...rest, resolve } : rest });
     };
 
     const chooseType = (value) => {
+        if (MULTI_VALUE.has(facet.display)) lastMatch.current.choice = settings.match;
+        if (facet.display === 'matrix') lastMatch.current.matrix = settings.match;
         const patch = { display: value };
         if (VIEW_TYPES.has(value)) {
-            patch.kind = 'view';
-            patch.source = '';
+            if (facet.source) earlier.current = { kind: facet.kind, source: facet.source, settings };
+            Object.assign(patch, { kind: 'view', source: '' });
         } else if (facet.kind === 'view') {
-            patch.kind = 'taxonomy';
+            // The earlier source comes back, unless this type can't read it.
+            const known = findSource(sources, earlier.current);
+            const back = known && fitReason(value, known) ? null : earlier.current;
+            Object.assign(patch, { kind: 'taxonomy', ...back });
         }
-        onChange(patch);
+        // The filters read Match for every type, so one that doesn't show the
+        // choice must not hold one. It comes back with a type that does.
+        const { match = lastMatch.current.choice, ...rest } = patch.settings || settings;
+        const next = value === 'matrix' ? lastMatch.current.matrix : MULTI_VALUE.has(value) && match;
+        onChange({ ...patch, settings: next ? { ...rest, match: next } : rest });
     };
-
-    const currentId = facet.source ? sourceId(facet.kind, facet.source) : '';
-    const inCatalog = !!source;
-    const groups = SOURCE_GROUPS
-        .map((g) => ({ ...g, items: (sources || []).filter((s) => s.group === g.key) }))
-        .filter((g) => g.items.length > 0);
 
     return (
         <div className="hof-ed">
@@ -152,12 +198,13 @@ export default function FacetEditor({
                     placeholder="Facet name"
                     aria-label="Facet name"
                     aria-invalid={issues.label ? 'true' : 'false'}
+                    aria-describedby={issues.label ? 'hof-ed-name-error' : undefined}
                 />
                 <p className="hof-lede">
-                    Every change updates the preview. Save writes it to the site; new sources are added to the
+                    Every change updates the preview. Save writes it to your site; new sources are added to the
                     index the next time you reindex.
                 </p>
-                {issues.label && <span className="hof-field-error">{issues.label}</span>}
+                {issues.label && <span id="hof-ed-name-error" className="hof-field-error">{issues.label}</span>}
             </div>
 
             <div className="hof-ed-grid">
@@ -165,114 +212,61 @@ export default function FacetEditor({
                     <div className="hof-step">
                         <div className="hof-step-head">
                             <h2>Applies to</h2><Tip text={TIPS.appliesTo} />
-                            <a href={`${DOCS}/post-types/`} target="_blank" rel="noopener noreferrer">Docs</a>
+                            <a href={docUrl('post-types')} target="_blank" rel="noopener noreferrer">Docs</a>
                         </div>
-                        {ptOptions.length === 0 ? (
+                        {postTypes === null && <p className="hof-field-help">Loading post types…</p>}
+                        {postTypes !== null && ptOptions.length === 0 && (
                             <p className="hof-field-help">
                                 No post types are indexed yet. Turn one on under Settings → Post types.
                             </p>
-                        ) : (
-                            <div className="hof-seg" role="group" aria-label="Applies to">
-                                {ptOptions.map((p) => (
-                                    <button
-                                        key={p.slug}
-                                        type="button"
-                                        aria-pressed={p.slug === postType}
-                                        onClick={() => choosePostType(p.slug)}
-                                    >
-                                        {p.label}
-                                    </button>
-                                ))}
-                            </div>
+                        )}
+                        {ptOptions.length > 0 && (
+                            <Seg
+                                label="Applies to"
+                                value={postType}
+                                onChange={choosePostType}
+                                options={ptOptions.map((p) => ({ value: p.slug, label: p.label }))}
+                            />
                         )}
                     </div>
 
                     <div className="hof-step">
                         <div className="hof-step-head">
-                            <h2>Source</h2><Tip text={TIPS.source} />
-                            <a href={`${DOCS}/sources/`} target="_blank" rel="noopener noreferrer">Docs</a>
+                            <h2 ref={sourceHeading} tabIndex={-1}>Source</h2><Tip text={TIPS.source} />
+                            <a href={docUrl('sources')} target="_blank" rel="noopener noreferrer">Docs</a>
                         </div>
-                        {isView ? (
-                            <p className="hof-field-help">
-                                {TYPES.find((t) => t.value === facet.display)?.label} doesn&apos;t read a source. It
-                                drives other facets or the results themselves.
-                            </p>
-                        ) : (
-                            <>
-                                <select
-                                    className="hof-input"
-                                    aria-label="Source"
-                                    aria-invalid={issues.source ? 'true' : 'false'}
-                                    value={currentId}
-                                    disabled={!postType || loading}
-                                    onChange={(e) => chooseSource(e.target.value)}
-                                >
-                                    <option value="" disabled>
-                                        {!postType ? 'Pick what this facet applies to' : loading ? 'Loading sources…' : 'Pick a source'}
-                                    </option>
-                                    {facet.source && !inCatalog && !loading && (
-                                        <option value={currentId}>{kindDef.label}: {facet.source}</option>
-                                    )}
-                                    {groups.map((g) => (
-                                        <optgroup key={g.key} label={g.label}>
-                                            {g.items.map((s) => (
-                                                <option key={s.id} value={s.id}>{sourceOptionLabel(s)}</option>
-                                            ))}
-                                        </optgroup>
-                                    ))}
-                                </select>
-                                {error && <p className="hof-field-error" role="alert">{error}</p>}
-                                {issues.source && !loading && <p className="hof-field-error">{issues.source}</p>}
-                                <div className="hof-explain" aria-live="polite">
-                                    {explainer(inCatalog ? source : null, { noun }).map((p, i) =>
-                                        p.b ? <b key={i}>{p.t}</b> : <span key={i}>{p.t}</span>
-                                    )}
-                                </div>
-
-                                <details className="hof-adv">
-                                    <summary>Enter a source by hand</summary>
-                                    <label className="hof-field">
-                                        <span className="hof-field-label">Source kind</span>
-                                        <select
-                                            className="hof-input"
-                                            value={facet.kind === 'view' ? 'taxonomy' : facet.kind}
-                                            onChange={(e) => onChange({ kind: e.target.value })}
-                                        >
-                                            {KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
-                                        </select>
-                                    </label>
-                                    <label className="hof-field">
-                                        <span className="hof-field-label">Source</span>
-                                        <input
-                                            className="hof-input"
-                                            type="text"
-                                            value={facet.source || ''}
-                                            onChange={(e) => onChange({ source: e.target.value })}
-                                            placeholder={kindDef.hint}
-                                        />
-                                        <span className="hof-field-help">
-                                            For a taxonomy, meta key or post field the list above doesn&apos;t offer.
-                                        </span>
-                                    </label>
-                                </details>
-                            </>
-                        )}
+                        <SourceFields
+                            facet={facet}
+                            postType={postType}
+                            noun={typeLabel.toLowerCase() || 'items'}
+                            sources={sources}
+                            source={source}
+                            waiting={loading || unknownType}
+                            error={error}
+                            onRetry={loadSources}
+                            issue={issues.source}
+                            onChoose={chooseSource}
+                            onChange={nameSource}
+                        />
                     </div>
 
                     <div className="hof-step">
                         <div className="hof-step-head">
                             <h2>Type</h2><Tip text={TIPS.type} />
-                            <a href={`${DOCS}/facet-types/`} target="_blank" rel="noopener noreferrer">Docs</a>
+                            <a href={docUrl('facet-types')} target="_blank" rel="noopener noreferrer">Docs</a>
                         </div>
                         <div className="hof-types">
                             {TYPES.map((def) => {
                                 const st = typeState(def, { facet, source, available: availableDisplays, current: facet.display });
+                                const pressed = facet.display === def.value;
                                 return (
                                     <button
                                         key={def.value}
                                         type="button"
                                         className="hof-type"
-                                        aria-pressed={facet.display === def.value}
+                                        aria-pressed={pressed}
+                                        aria-invalid={pressed && typeIssue ? 'true' : undefined}
+                                        aria-describedby={pressed && typeIssue ? 'hof-ed-type-error' : undefined}
                                         disabled={st.disabled}
                                         onClick={() => chooseType(def.value)}
                                     >
@@ -283,6 +277,7 @@ export default function FacetEditor({
                                 );
                             })}
                         </div>
+                        {typeIssue && <p id="hof-ed-type-error" className="hof-field-error">{typeIssue}</p>}
                     </div>
 
                     <div className="hof-step">
@@ -293,6 +288,7 @@ export default function FacetEditor({
                             update={update}
                             issues={issues}
                             colorTargetFacets={colorTargetFacets}
+                            available={availableDisplays}
                         />
                         {!hasBehavior(facet.display) && (
                             <p className="hof-field-help">Nothing to tune for this type.</p>
@@ -307,19 +303,37 @@ export default function FacetEditor({
                                 className="hof-input"
                                 type="text"
                                 value={facet.name}
-                                onChange={(e) => onChange({ name: sanitizeSlug(e.target.value) })}
+                                onChange={(e) => onChange(slugPatch(sanitizeSlug(e.target.value)))}
                                 placeholder="brand"
+                                aria-label="Slug"
                                 aria-invalid={issues.name ? 'true' : 'false'}
+                                aria-describedby="hof-ed-slug-note hof-ed-slug-warning"
                             />
                             {issues.name
-                                ? <span className="hof-field-error">{issues.name}</span>
+                                ? <span id="hof-ed-slug-note" className="hof-field-error">{issues.name}</span>
                                 : (
-                                    <span className="hof-field-help">
-                                        URL-safe identifier used in <code>?hof[slug]=…</code>. Lowercase, hyphens and underscores only.
+                                    <span id="hof-ed-slug-note" className="hof-field-help">
+                                        The facet&apos;s name in shortcodes, blocks and filter links. Lowercase letters,
+                                        numbers, hyphens and underscores.
                                     </span>
                                 )}
+                            <span id="hof-ed-slug-warning" className="hof-field-help hof-field-warn" role="status">
+                                {savedSlug && !issues.name && facet.name !== savedSlug && (
+                                    <>
+                                        Pages, blocks and links that use the old slug <code>{savedSlug}</code> stop
+                                        finding this facet once you save.
+                                    </>
+                                )}
+                            </span>
                         </label>
-                        <DisplayFields facet={facet} settings={settings} update={update} onOpenTokens={onOpenTokens} />
+                        <DisplayFields
+                            facet={facet}
+                            settings={settings}
+                            update={update}
+                            source={source}
+                            typeLabel={typeLabel}
+                            onOpenTokens={onOpenTokens}
+                        />
                     </div>
 
                     <div className="hof-step">
@@ -330,11 +344,19 @@ export default function FacetEditor({
                 </div>
 
                 <div className="hof-panel hof-preview-panel">
-                    <LivePreview facet={facet} postType={postType} />
+                    <LivePreview
+                        facet={facet}
+                        postType={postType}
+                        sourceName={source?.title}
+                        waiting={unknownType}
+                        off={postTypeLabel(switchedOff(facet, stats), stats)}
+                        saved={saved}
+                        available={availableDisplays}
+                    />
                 </div>
             </div>
 
-            <PlaceIt slug={facet.name} />
+            <PlaceIt slug={facet.name} postType={postType} />
         </div>
     );
 }

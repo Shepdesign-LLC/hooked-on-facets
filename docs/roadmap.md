@@ -13,7 +13,7 @@ HOF 1.0.0 is feature-complete. Everything below is in the box today.
 - [x] React 18 admin SPA on `@wordpress/components`
 - [x] Vanilla JS public runtime + URL-synced facet store
 - [x] Renderer + REST endpoints under `/wp-json/hof/v1/`
-- [x] All 16 facet types ([catalog](Facet-Types)) — checkbox, radio, dropdown, toggle, hierarchy, range slider, date range, search, fluid swatches, swipe deck, spin-the-wheel, intersection matrix, saved bin, Ask, Visual DNA, pagination
+- [x] All 16 facet types ([catalog](Facet-Types)): checkbox, radio, dropdown, toggle, hierarchy, range, date range, search, fluid swatches, swipe deck, spin-the-wheel, intersection matrix, saved bin, Ask, Visual DNA, pagination
 - [x] Indexer: real term / meta indexing, date → epoch conversion, background reindex (Action Scheduler + wp_cron fallback)
 - [x] First-class WooCommerce integration: auto-detect + one-click add
 - [x] Admin UI: full CRUD with drag-reorder + validation

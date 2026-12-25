@@ -69,7 +69,7 @@ $swatches = [ 'Rust' => '#D85A30', 'Hook' => '#534AB7', 'Moss' => '#2E7D5B' ];
 $colors   = [];
 foreach ( $swatches as $name => $hex ) {
     $colors[ $name ] = hof_pass_term( $name, $color );
-    update_term_meta( $colors[ $name ], 'swatch_color', $hex );
+    update_term_meta( $colors[ $name ], '_hof_swatch_color', $hex );
 }
 
 $outdoor = hof_pass_term( 'Outdoor', 'product_cat' );

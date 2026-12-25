@@ -12,6 +12,7 @@ use Brain\Monkey\Functions;
 use HookedOnFacets\Filter\Resolver;
 use Mockery;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -109,6 +110,36 @@ final class ResolverTest extends TestCase {
             'An explicit match=any overrides the matrix default.' );
     }
 
+    #[DataProvider( 'types_with_a_choice' )]
+    public function test_types_that_offer_match_all_follow_it( string $display ): void {
+        self::assertStringContainsString( ' INTERSECT ', $this->two_values_of( $display ) );
+    }
+
+    #[DataProvider( 'types_without_one' )]
+    public function test_a_choice_made_for_another_type_is_ignored( string $display ): void {
+        // The setting survives a change of type, but the editor no longer shows it.
+        self::assertStringContainsString( 'facet_value IN (%s, %s)', $this->two_values_of( $display ) );
+    }
+
+    /** @return array<string, array{0: string}> The ones TypeSettings.jsx shows the Match control for. */
+    public static function types_with_a_choice(): array {
+        preg_match( '/MULTI_VALUE = new Set\(\[(.+?)\]\)/', (string) file_get_contents( dirname( __DIR__, 2 ) . '/admin/src/components/editor/TypeSettings.jsx' ), $m );
+        preg_match_all( "/'(\w+)'/", $m[1], $types );
+        return array_combine( $types[1], array_map( static fn( $t ) => [ $t ], $types[1] ) );
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function types_without_one(): array {
+        return [ 'hierarchy' => [ 'hierarchy' ], 'dropdown' => [ 'dropdown' ], 'radio' => [ 'radio' ], 'toggle' => [ 'toggle' ] ];
+    }
+
+    /** The SQL for two values of a facet that is set to match all. */
+    private function two_values_of( string $display ): string {
+        $this->withFacets( [ [ 'name' => 'category', 'kind' => 'taxonomy', 'display' => $display, 'settings' => [ 'match' => 'all' ] ] ] );
+        ( new Resolver() )->resolve_ids( [ 'category' => [ 'boots', 'packs' ] ] );
+        return $this->captured['sql'];
+    }
+
     public function test_and_within_one_facet_still_intersects_across_facets(): void {
         $this->withFacets( [
             [ 'name' => 'tags',  'kind' => 'taxonomy', 'display' => 'checkbox', 'settings' => [ 'match' => 'all' ] ],
@@ -159,7 +190,7 @@ final class ResolverTest extends TestCase {
         // column) and pick the display via MIN — grouping by the 191-char
         // facet_display too bloated the temp table (454ms → 60ms when dropped).
         // resolve() with one facet leaves an empty partial state for that facet,
-        // so its count query is the no-subquery branch — the last prepare() call.
+        // so its count query has no subquery to join: the last prepare() call.
         $this->withFacets( [
             [ 'name' => 'brand', 'kind' => 'taxonomy', 'display' => 'checkbox', 'settings' => [] ],
         ] );
@@ -167,11 +198,28 @@ final class ResolverTest extends TestCase {
         ( new Resolver() )->resolve( [ 'brand' => [ 'acme' ] ] );
 
         $sql = $this->captured['sql'];
-        self::assertStringContainsString( 'MIN(facet_display)', $sql );
-        self::assertStringContainsString( 'GROUP BY facet_value', $sql );
-        self::assertStringNotContainsString( 'GROUP BY facet_value, facet_display', $sql );
+        self::assertStringContainsString( 'MIN(idx.facet_display)', $sql );
+        self::assertMatchesRegularExpression( '/GROUP BY idx\.facet_value\s+ORDER/', $sql );
+        self::assertStringNotContainsString( 'JOIN', $sql );
         // Still counts each object once, not each row.
-        self::assertStringContainsString( 'COUNT(DISTINCT object_id)', $sql );
+        self::assertStringContainsString( 'COUNT(DISTINCT idx.object_id)', $sql );
+    }
+
+    public function test_leaving_out_a_term_costs_nothing_when_nothing_in_the_index_has_it(): void {
+        $this->withFacets( [
+            [ 'name' => 'brand', 'kind' => 'taxonomy', 'display' => 'checkbox', 'settings' => [] ],
+        ] );
+        $asked = '';
+        $GLOBALS['wpdb']->shouldReceive( 'get_var' )->once()->andReturnUsing( static function ( $sql ) use ( &$asked ) {
+            $asked = $sql;
+            return null;
+        } );
+
+        ( new Resolver() )->resolve( [], [], [ 91 ] );
+
+        self::assertStringContainsString( 'LIMIT 1', $asked, 'One short question...' );
+        self::assertStringContainsString( 'idx.object_id = tr.object_id', $asked, 'about the index: a product hidden everywhere has the term, but no rows.' );
+        self::assertStringNotContainsString( 'EXISTS', $this->captured['sql'], '...and the counts as ever.' );
     }
 
     // ── helpers ────────────────────────────────────────────────────────────
@@ -184,7 +232,8 @@ final class ResolverTest extends TestCase {
         Functions\when( 'get_option' )->justReturn( $facets );
 
         $wpdb = Mockery::mock();
-        $wpdb->prefix = 'wp_';
+        $wpdb->prefix             = 'wp_';
+        $wpdb->term_relationships = 'wp_term_relationships';
         $wpdb->shouldReceive( 'prepare' )->andReturnUsing(
             function ( $sql, $params = [] ) {
                 $this->captured['sql']    = (string) $sql;

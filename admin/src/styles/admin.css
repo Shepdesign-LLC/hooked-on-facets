@@ -11,7 +11,7 @@ body.toplevel_page_hooked-on-facets #wpbody-content {
 }
 
 body.toplevel_page_hooked-on-facets #wpcontent {
-    padding-left: 0;
+    padding-inline-start: 0;
 }
 
 body.toplevel_page_hooked-on-facets .wrap {
@@ -66,7 +66,7 @@ body.toplevel_page_hooked-on-facets .wrap {
     height: 18px;
     margin: 0;
     padding: 0 !important; /* beats forms.css's own !important */
-    border: 1.5px solid var(--hof-color-ink-300);
+    border: 1px solid var(--hof-control-border);
     border-radius: 5px;
     background: var(--hof-surface);
     box-shadow: none;
@@ -123,7 +123,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 #hof-admin-root input[type="checkbox"]:focus,
 #hof-admin-root input[type="radio"]:focus {
     box-shadow: none;
-    border-color: var(--hof-color-ink-300);
+    border-color: var(--hof-control-border);
 }
 
 #hof-admin-root input[type="checkbox"]:checked:focus,
@@ -140,7 +140,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 /* Plain text links in copy. wp-admin colors every link #2271b1 and rings it
    in the same blue on focus; links with their own class keep their styles. */
 #hof-admin-root a:not([class]) {
-    color: var(--hof-primary);
+    color: var(--hof-primary-text);
     text-decoration: underline;
     text-decoration-color: color-mix(in srgb, var(--hof-primary) 35%, transparent);
     text-underline-offset: 3px;
@@ -152,8 +152,13 @@ body.toplevel_page_hooked-on-facets .wrap {
     text-decoration-color: currentColor;
 }
 
-#hof-admin-root a:not([class]):focus {
+#hof-admin-root a:focus {
     box-shadow: none;
+}
+
+/* The same blue would replace the label of a link that looks like a button. */
+#hof-admin-root a.hof-btn:focus {
+    color: var(--hof-text);
 }
 
 #hof-admin-root :focus-visible {
@@ -165,8 +170,15 @@ body.toplevel_page_hooked-on-facets .wrap {
     background: var(--hof-primary-tint);
 }
 
+#hof-admin-root ::placeholder {
+    color: var(--hof-faint);
+    opacity: 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
-    #hof-admin-root * {
+    #hof-admin-root *,
+    #hof-admin-root *::before,
+    #hof-admin-root *::after {
         transition: none !important;
         animation: none !important;
     }
@@ -305,6 +317,8 @@ body.toplevel_page_hooked-on-facets .wrap {
         gap: 10px;
         padding-bottom: 6px;
         overflow-x: auto;
+        /* About one entry wide, or the one with the focus stays cut off at the edge. */
+        scroll-padding-inline: 120px;
     }
 
     .hof-rail-group {
@@ -313,15 +327,20 @@ body.toplevel_page_hooked-on-facets .wrap {
         gap: 2px;
     }
 
+    /* Without the headings all entries fit a tablet. The groups keep their
+       names for screen readers. */
     .hof-rail-label {
-        align-self: center;
-        margin-right: 4px;
-        padding: 0;
+        display: none;
     }
 
     .hof-rail-item {
         padding: 6px 10px;
         white-space: nowrap;
+    }
+
+    /* Inside the item, or the scrolling strip cuts it off. */
+    #hof-admin-root .hof-rail-item:focus-visible {
+        outline-offset: -2px;
     }
 
     .hof-rail-foot {
@@ -339,11 +358,10 @@ body.toplevel_page_hooked-on-facets .wrap {
 
 .hof-view {
     min-width: 0;
-}
-
-.hof-error {
-    color: var(--hof-danger);
-    font-size: 0.875rem;
+    /* Screens adapt to the width they really get. The window says little: the
+       WordPress menu takes 36px or 160px of it, and the rail comes and goes. */
+    container-type: inline-size;
+    container-name: view;
 }
 
 /* ── Eyebrow / live dot / chip ────────────────────────────────────────── */
@@ -410,9 +428,20 @@ body.toplevel_page_hooked-on-facets .wrap {
     color: var(--hof-text);
 }
 
-.hof-btn:disabled {
-    opacity: 0.5;
+/* Switched off, but readable: the label often says why ("Fix 1 issue"). */
+.hof-btn:disabled,
+.hof-btn[aria-disabled="true"] {
+    border-color: var(--hof-border);
+    background: var(--hof-tint);
+    box-shadow: none;
+    color: var(--hof-muted);
     cursor: default;
+}
+
+/* Looks disabled but keeps the keyboard focus, for a button that switches
+   itself off when it is pressed. Its handler ignores the press. */
+.hof-btn[aria-disabled="true"] {
+    pointer-events: none;
 }
 
 .hof-btn-primary {
@@ -434,6 +463,11 @@ body.toplevel_page_hooked-on-facets .wrap {
     color: var(--hof-muted);
 }
 
+/* A way back at the start of a header: its text lines up with the page. */
+.hof-view-heading > .hof-btn-ghost:first-child {
+    margin-left: -14px;
+}
+
 .hof-btn-ghost:hover:not(:disabled) {
     border-color: transparent;
     background: var(--hof-tint);
@@ -443,13 +477,13 @@ body.toplevel_page_hooked-on-facets .wrap {
 .hof-btn-danger {
     background: transparent;
     border-color: var(--hof-danger);
-    color: var(--hof-danger);
+    color: var(--hof-danger-text);
 }
 
 .hof-btn-danger:hover:not(:disabled) {
-    background: var(--hof-danger);
-    border-color: var(--hof-danger);
-    color: var(--hof-on-primary);
+    background: var(--hof-danger-text);
+    border-color: var(--hof-danger-text);
+    color: var(--hof-surface);
 }
 
 /* The Help button is the only coral button in the admin: an outline, not a fill. */
@@ -457,26 +491,29 @@ body.toplevel_page_hooked-on-facets .wrap {
     min-height: 32px;
     padding: 6px 12px;
     border-color: var(--hof-danger);
-    color: var(--hof-danger);
+    color: var(--hof-danger-text);
 }
 
 .hof-btn-help:hover:not(:disabled) {
     background: var(--hof-danger-tint);
     border-color: var(--hof-danger);
-    color: var(--hof-danger);
+    color: var(--hof-danger-text);
 }
 
-/* ── Facets view header (above the editor pane) ───────────────────────── */
+/* ── Head of a screen ─────────────────────────────────────────────────── */
 
+/* The buttons stand at the top right on every screen: a long text beside them
+   gets narrower, and many buttons wrap among themselves. */
 .hof-view-header {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    /* Wrap action row onto its own line when title + buttons can't fit
-       side by side, instead of squishing the button labels. */
-    flex-wrap: wrap;
-    gap: 12px 16px;
+    align-items: flex-start;
+    gap: 12px 24px;
     margin-bottom: 24px;
+}
+
+.hof-view-heading {
+    flex: 1;
+    min-width: 320px;
 }
 
 .hof-view-title {
@@ -491,8 +528,25 @@ body.toplevel_page_hooked-on-facets .wrap {
 .hof-view-actions {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     flex-wrap: wrap;
     gap: var(--hof-space);
+}
+
+/* No room for both: the buttons go below the text. */
+@container view (max-width: 690px) {
+    .hof-view-header {
+        flex-wrap: wrap;
+    }
+
+    .hof-view-heading {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    .hof-view-actions {
+        justify-content: flex-start;
+    }
 }
 
 .hof-facets-content {
@@ -500,10 +554,6 @@ body.toplevel_page_hooked-on-facets .wrap {
        independent of the pane's overall constraints. */
     container-type: inline-size;
     container-name: facets-content;
-}
-
-.hof-view-heading {
-    min-width: 0;
 }
 
 .hof-lede {
@@ -561,7 +611,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 
 .hof-pill-good {
     background: var(--hof-good-tint);
-    color: var(--hof-good);
+    color: var(--hof-good-text);
 }
 
 .hof-pill-good i {
@@ -571,12 +621,30 @@ body.toplevel_page_hooked-on-facets .wrap {
 
 .hof-pill-busy {
     background: var(--hof-danger-tint);
-    color: var(--hof-danger);
+    color: var(--hof-danger-text);
 }
 
 .hof-pill-busy i {
     background: var(--hof-danger);
     opacity: 1;
+}
+
+/* The words of a pill as a way to act on them. As tall as the pill. */
+.hof-pill-open {
+    margin: -3px -4px;
+    padding: 3px 4px;
+    border: 0;
+    border-radius: var(--hof-radius-pill);
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+
+.hof-pill-open:hover,
+.hof-pill-busy .hof-pill-open {
+    text-decoration: underline;
 }
 
 /* ── Found in your content strip ──────────────────────────────────────── */
@@ -609,7 +677,7 @@ body.toplevel_page_hooked-on-facets .wrap {
     border: 0;
     border-radius: var(--hof-radius-pill);
     background: var(--hof-primary-tint);
-    color: var(--hof-primary);
+    color: var(--hof-primary-text);
     font: inherit;
     font-size: 13px;
     font-weight: 500;
@@ -618,17 +686,18 @@ body.toplevel_page_hooked-on-facets .wrap {
 }
 
 .hof-suggest-items button:hover {
-    background: var(--hof-color-purple-200);
+    background: color-mix(in srgb, var(--hof-primary) 18%, var(--hof-surface));
 }
 
 .hof-suggest-items button span {
     font-weight: 400;
-    opacity: 0.75;
+    color: var(--hof-muted);
 }
 
-/* ── Facets table (grouped by post type) ──────────────────────────────── */
+/* ── Tables ───────────────────────────────────────────────────────────── */
 
 .hof-table-wrap {
+    position: relative; /* or its hidden labels widen the page on a phone */
     overflow-x: auto;
     background: var(--hof-surface);
     border: 1px solid var(--hof-border);
@@ -656,6 +725,14 @@ body.toplevel_page_hooked-on-facets .wrap {
     padding: 12px 16px;
     border-bottom: 1px solid var(--hof-border);
     vertical-align: middle;
+}
+
+/* Long names wrap, and so do slugs and field keys, which are one long word. The
+   width keeps the other columns from squeezing the short ones. */
+.hof-table td:first-child,
+.hof-table .hof-row-source {
+    min-width: 140px;
+    overflow-wrap: anywhere;
 }
 
 .hof-table tr:last-child td {
@@ -689,19 +766,17 @@ body.toplevel_page_hooked-on-facets .wrap {
 }
 
 .hof-table-row {
+    background: var(--hof-surface);
     cursor: pointer;
-}
-
-.hof-table-row td {
     transition: background-color 120ms ease;
 }
 
-.hof-table-row:hover td {
+.hof-table-row:hover {
     background: var(--hof-bg);
 }
 
 .hof-table-row.is-invalid .hof-row-name {
-    color: var(--hof-danger);
+    color: var(--hof-danger-text);
 }
 
 .hof-row-open {
@@ -737,9 +812,13 @@ body.toplevel_page_hooked-on-facets .wrap {
     vertical-align: middle;
 }
 
+/* In reach even when the rest of the row is wider than the screen. */
 .hof-row-actions {
+    position: sticky;
+    inset-inline-end: 0;
+    background: inherit;
+    text-align: end;
     white-space: nowrap;
-    text-align: right;
 }
 
 .hof-icon-btn {
@@ -770,6 +849,83 @@ body.toplevel_page_hooked-on-facets .wrap {
     color: var(--hof-danger);
 }
 
+@container view (max-width: 800px) {
+    .hof-table th,
+    .hof-table td {
+        padding-inline: 10px;
+    }
+}
+
+/* Without room for a table each row is a card: the name and its buttons on top,
+   then every value beside the name of its column. */
+@container view (max-width: 690px) {
+    .hof-table,
+    .hof-table tbody,
+    .hof-table-group,
+    .hof-table td {
+        display: block;
+    }
+
+    .hof-table {
+        min-width: 0;
+    }
+
+    .hof-table thead {
+        display: none;
+    }
+
+    .hof-table .hof-table-group td {
+        padding-inline: 16px;
+    }
+
+    .hof-table tr:not(.hof-table-group) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 6px 12px;
+        padding: 14px 16px;
+        border-bottom: 1px solid var(--hof-border);
+    }
+
+    .hof-table tbody tr:last-child {
+        border-bottom: 0;
+    }
+
+    .hof-table tr:not(.hof-table-group) td {
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        overflow-wrap: anywhere;
+        text-align: start;
+    }
+
+    .hof-table tr:not(.hof-table-group) td[data-label] {
+        position: relative;
+        grid-column: 1 / -1;
+        padding-inline-start: 112px;
+    }
+
+    .hof-table td[data-label]::before {
+        content: attr(data-label);
+        position: absolute;
+        inset-inline-start: 0;
+        font-size: 12px;
+        line-height: 22px;
+        color: var(--hof-faint);
+    }
+
+    .hof-row-actions {
+        grid-row: 1;
+        grid-column: 2;
+        margin-block-start: -6px;
+        margin-inline-end: -8px;
+    }
+
+    .hof-table .hof-icon-btn {
+        width: 32px;
+        height: 32px;
+    }
+}
+
 /* ── Facet editor (source first) ──────────────────────────────────────── */
 
 .hof-ed {
@@ -778,12 +934,17 @@ body.toplevel_page_hooked-on-facets .wrap {
     gap: 18px;
 }
 
-.hof-ed-name {
-    width: 100%;
-    padding: 2px 0;
-    border: 0;
-    border-bottom: 1px solid transparent;
-    background: transparent;
+/* A plain title until you point at it or type in it: then it shows its field.
+   The box hangs outside the text, so the title stays in line with the rest. */
+#hof-admin-root .hof-ed-name {
+    width: calc(100% + 22px);
+    max-width: none;
+    margin: 0 -11px;
+    padding: 2px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--hof-radius-sm);
+    background-color: transparent;
+    box-shadow: none;
     font: inherit;
     font-size: 24px;
     font-weight: 600;
@@ -792,13 +953,14 @@ body.toplevel_page_hooked-on-facets .wrap {
 }
 
 #hof-admin-root .hof-ed-name:hover {
-    border-bottom-color: var(--hof-border);
+    border-color: var(--hof-control-border);
 }
 
 #hof-admin-root .hof-ed-name:focus {
-    outline: none;
-    border-bottom-color: var(--hof-primary);
-    box-shadow: none;
+    outline: 2px solid transparent;
+    border-color: var(--hof-primary);
+    background-color: var(--hof-surface);
+    box-shadow: var(--hof-focus-ring);
 }
 
 .hof-ed-grid {
@@ -811,6 +973,17 @@ body.toplevel_page_hooked-on-facets .wrap {
 @container facets-content (max-width: 820px) {
     .hof-ed-grid {
         grid-template-columns: 1fr;
+    }
+}
+
+/* The form is long: beside it, the preview stays in view and scrolls inside
+   itself when it is taller than the window. */
+@container facets-content (min-width: 821px) {
+    .hof-ed-grid > .hof-preview-panel {
+        position: sticky;
+        top: 52px; /* 32px WordPress admin bar + 20px */
+        max-height: calc(100vh - 72px);
+        overflow-y: auto;
     }
 }
 
@@ -841,7 +1014,8 @@ body.toplevel_page_hooked-on-facets .wrap {
     margin-bottom: 10px;
 }
 
-.hof-step-head h2 {
+.hof-step-head h2,
+.hof-step-head h3 {
     margin: 0;
     font-size: 15px;
     font-weight: 600;
@@ -849,9 +1023,8 @@ body.toplevel_page_hooked-on-facets .wrap {
 
 .hof-step-head a {
     margin-left: auto;
+    padding: 3px 0;
     font-size: 12px;
-    text-decoration: none;
-    color: var(--hof-primary);
 }
 
 /* Segmented control: a recessed track with the chosen option raised. */
@@ -865,8 +1038,8 @@ body.toplevel_page_hooked-on-facets .wrap {
 }
 
 .hof-seg button {
-    padding: 5px 12px;
-    border: 0;
+    padding: 4px 11px;
+    border: 1px solid transparent;
     border-radius: calc(var(--hof-radius-sm) - 2px);
     background: transparent;
     color: var(--hof-muted);
@@ -882,6 +1055,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 }
 
 .hof-seg button[aria-pressed="true"] {
+    border-color: var(--hof-control-border);
     background: var(--hof-surface);
     box-shadow: var(--hof-shadow-xs);
     color: var(--hof-text);
@@ -895,8 +1069,9 @@ body.toplevel_page_hooked-on-facets .wrap {
     padding: 6px 0;
 }
 
-.hof-row > span {
-    font-size: 13.5px;
+.hof-row > span,
+.hof-row > label {
+    font-size: 13px;
 }
 
 .hof-switch {
@@ -907,8 +1082,15 @@ body.toplevel_page_hooked-on-facets .wrap {
     padding: 0;
     border: 0;
     border-radius: var(--hof-radius-pill);
-    background: var(--hof-border);
+    background: var(--hof-control-border);
     cursor: pointer;
+}
+
+/* Drawn 20px high; the area that takes the click is 24px. */
+.hof-switch::before {
+    content: "";
+    position: absolute;
+    inset: -2px 0;
 }
 
 .hof-switch::after {
@@ -972,9 +1154,11 @@ body.toplevel_page_hooked-on-facets .wrap {
     background: var(--hof-primary-tint);
 }
 
+/* Not faded: the small print says what this type needs. */
 .hof-type:disabled {
+    background: var(--hof-tint);
+    color: var(--hof-muted);
     cursor: not-allowed;
-    opacity: 0.55;
 }
 
 .hof-tag {
@@ -983,7 +1167,7 @@ body.toplevel_page_hooked-on-facets .wrap {
     padding: 1px 7px;
     border-radius: var(--hof-radius-pill);
     background: var(--hof-primary-tint);
-    color: var(--hof-primary);
+    color: var(--hof-primary-text);
     font-size: 10.5px;
     font-weight: 500;
 }
@@ -996,6 +1180,7 @@ body.toplevel_page_hooked-on-facets .wrap {
     font-size: 12.5px;
     line-height: 1.45;
     color: var(--hof-muted);
+    overflow-wrap: anywhere;
 }
 
 .hof-explain b {
@@ -1009,11 +1194,12 @@ body.toplevel_page_hooked-on-facets .wrap {
 }
 
 .hof-adv summary {
+    padding: 3px 0;
     color: var(--hof-muted);
     cursor: pointer;
 }
 
-/* The "?" affordance — hover and keyboard focus, no script. */
+/* The "?" affordance. Drawn 16px, but ::after takes the click over 24px. */
 .hof-tip {
     position: relative;
     display: inline-flex;
@@ -1022,7 +1208,7 @@ body.toplevel_page_hooked-on-facets .wrap {
     width: 16px;
     height: 16px;
     margin-left: 4px;
-    border: 1px solid var(--hof-border);
+    border: 1px solid var(--hof-control-border);
     border-radius: 50%;
     background: var(--hof-surface);
     color: var(--hof-muted);
@@ -1033,46 +1219,36 @@ body.toplevel_page_hooked-on-facets .wrap {
 }
 
 .hof-tip::after {
-    content: attr(data-tip);
+    content: "";
     position: absolute;
-    top: calc(100% + 8px);
-    left: 50%;
-    z-index: 20;
+    inset: -5px;
+}
+
+/* Sits at the end of the app, where ui/Tip.jsx places it next to its icon: no
+   scrolling table or window edge cuts it off there. Above the WordPress admin
+   bar (z-index 99999), because the icon can be right below it. */
+.hof-tip-bubble {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 100000;
     width: 250px;
+    max-width: calc(100vw - 16px);
     padding: 8px 12px;
     border-radius: var(--hof-radius-sm);
     background: var(--hof-text);
     box-shadow: var(--hof-shadow-lg);
     color: var(--hof-bg);
     font-size: 12px;
-    font-weight: 400;
     line-height: 1.4;
-    text-align: left;
-    white-space: normal;
-    text-transform: none;
-    letter-spacing: 0;
-    opacity: 0;
-    pointer-events: none;
-    transform: translateX(-50%);
-    transition: opacity 0.12s;
 }
 
-.hof-tip:hover::after,
-.hof-tip:focus::after {
-    opacity: 1;
-}
-
-.hof-tip-left::after {
-    right: 0;
-    left: auto;
-    transform: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .hof-tip::after,
-    .hof-switch::after {
-        transition: none;
-    }
+/* Bridges the 8px to the icon, so the pointer can move onto the text. */
+.hof-tip-bubble::before {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+    z-index: -1;
 }
 
 /* ── Live preview ─────────────────────────────────────────────────────── */
@@ -1107,7 +1283,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 
 .hof-lp-store {
     display: grid;
-    grid-template-columns: 210px minmax(0, 1fr);
+    grid-template-columns: 240px minmax(0, 1fr);
     gap: 18px;
 }
 
@@ -1117,11 +1293,14 @@ body.toplevel_page_hooked-on-facets .wrap {
     }
 }
 
+/* A name or a value can be one long word, such as a web address. Unbroken it
+   makes the whole editor wider than a phone. */
 .hof-pv-facet {
     align-self: start;
     padding: 12px;
     border: 1px solid var(--hof-border);
     border-radius: var(--hof-radius-sm);
+    overflow-wrap: anywhere;
 }
 
 .hof-pv-title {
@@ -1130,8 +1309,11 @@ body.toplevel_page_hooked-on-facets .wrap {
     font-weight: 600;
 }
 
+/* 4px of room around the boxes, or the scrolling list cuts off their focus ring. */
 .hof-pv-list {
     max-height: 280px;
+    margin: -4px;
+    padding: 4px;
     overflow-y: auto;
 }
 
@@ -1144,48 +1326,95 @@ body.toplevel_page_hooked-on-facets .wrap {
     cursor: pointer;
 }
 
-.hof-pv-row.is-dim {
-    color: var(--hof-muted);
-}
-
 .hof-pv-row input {
     margin: 0;
     accent-color: var(--hof-primary);
 }
 
 .hof-pv-n {
+    flex: none;
     margin-left: auto;
     font-size: 12px;
     font-variant-numeric: tabular-nums;
     color: var(--hof-muted);
 }
 
-.hof-pv-swatches {
+.hof-pv-toggle {
     display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-
-.hof-pv-swatch {
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border: 2px solid transparent;
-    border-radius: 50%;
+    align-items: flex-start;
+    gap: 10px;
     cursor: pointer;
 }
 
-.hof-pv-swatch.is-plain {
-    background: var(--hof-color-purple-200);
+.hof-pv-toggle .hof-pv-title {
+    margin: 0;
 }
 
-.hof-pv-swatch[aria-pressed="true"] {
+.hof-pv-state {
+    margin: 0;
+    color: var(--hof-muted);
+}
+
+/* Swatches are tiles of 40 to 96px, as in the shop. */
+.hof-pv-tiles {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px 8px;
+}
+
+.hof-pv-tile {
+    --size: calc(40px + 56px * var(--weight));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--hof-text);
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.15;
+    cursor: pointer;
+}
+
+/* Without a color or an image it shows the first letter of the name. */
+.hof-pv-swatch {
+    display: grid;
+    place-items: center;
+    width: var(--size);
+    height: var(--size);
+    border: 1px solid var(--hof-control-border);
+    border-radius: var(--hof-radius-md);
+    background: var(--hof-tint);
+    color: var(--hof-muted);
+    font-size: calc(var(--size) * 0.42);
+    font-weight: 500;
+}
+
+.hof-pv-tile[aria-pressed="true"] .hof-pv-swatch {
     border-color: var(--hof-surface);
-    outline: 2px solid var(--hof-text);
+    outline: 2px solid var(--hof-primary);
+}
+
+.hof-pv-tile-name {
+    max-width: calc(var(--size) + 24px);
+    overflow: hidden;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.hof-pv-tile-count {
+    margin-top: -4px;
+    font-variant-numeric: tabular-nums;
+    color: var(--hof-muted);
 }
 
 .hof-pv-facet input[type="range"] {
     width: 100%;
+    height: 24px;
     accent-color: var(--hof-primary);
 }
 
@@ -1198,15 +1427,20 @@ body.toplevel_page_hooked-on-facets .wrap {
     color: var(--hof-muted);
 }
 
+.hof-pv-numbers {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.hof-pv-numbers input {
+    min-width: 0;
+}
+
 .hof-pv-dates {
     display: flex;
     flex-direction: column;
     gap: 6px;
-}
-
-.hof-pv-select,
-.hof-pv-search {
-    width: 100%;
 }
 
 .hof-lp-count {
@@ -1274,13 +1508,14 @@ body.toplevel_page_hooked-on-facets .wrap {
 .hof-pv-btn {
     display: inline-flex;
     align-items: center;
-    gap: 0.4em;
-    padding: 0.35em 0.8em;
-    border: 1px solid var(--hof-primary);
-    background: transparent;
-    color: var(--hof-primary);
+    gap: 0.5em;
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1px solid var(--hof-control-border);
+    background: var(--hof-surface);
+    color: var(--hof-text);
     font: inherit;
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 500;
     line-height: 1.2;
     cursor: pointer;
@@ -1291,21 +1526,23 @@ body.toplevel_page_hooked-on-facets .wrap {
 }
 
 .hof-pv-btn--square {
-    border-radius: var(--hof-radius-md);
+    border-radius: var(--hof-radius-sm);
 }
 
 .hof-pv-btn--tinted {
+    border-color: transparent;
     background: color-mix(in srgb, var(--hof-primary) 10%, var(--hof-surface));
 }
 
 .hof-pv-btn[aria-pressed="true"] {
+    border-color: var(--hof-primary);
     background: var(--hof-primary);
     color: var(--hof-on-primary);
 }
 
 .hof-pv-btn.is-empty {
-    opacity: 0.45;
-    border-style: dashed;
+    border: 1px dashed var(--hof-control-border);
+    color: var(--hof-muted);
     cursor: not-allowed;
 }
 
@@ -1317,11 +1554,15 @@ body.toplevel_page_hooked-on-facets .wrap {
     font-variant-numeric: tabular-nums;
 }
 
+.hof-pv-btn[aria-pressed="false"] .hof-pv-btn-count {
+    color: var(--hof-primary-text);
+}
+
 .hof-link {
     padding: 0;
     border: 0;
     background: none;
-    color: var(--hof-primary);
+    color: var(--hof-primary-text);
     font: inherit;
     text-decoration: underline;
     cursor: pointer;
@@ -1333,15 +1574,10 @@ body.toplevel_page_hooked-on-facets .wrap {
 
 /* ── Place it ─────────────────────────────────────────────────────────── */
 
-.hof-place h2 {
-    margin: 0 0 10px;
-    font-size: 15px;
-    font-weight: 600;
-}
-
+/* Wide enough for the longest word of the Breakdance code. */
 .hof-place-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(248px, 1fr));
     gap: 12px;
 }
 
@@ -1352,8 +1588,9 @@ body.toplevel_page_hooked-on-facets .wrap {
     gap: 6px;
     padding: 14px 16px;
     border: 1px solid var(--hof-border);
-    border-radius: var(--hof-radius-sm);
+    border-radius: var(--hof-radius-md);
     background: var(--hof-surface);
+    box-shadow: var(--hof-shadow-sm);
 }
 
 .hof-place-card b {
@@ -1361,15 +1598,19 @@ body.toplevel_page_hooked-on-facets .wrap {
     font-weight: 500;
 }
 
-.hof-place-card code {
-    font-family: var(--hof-font-mono);
-    font-size: 12.5px;
-    color: var(--hof-primary-deep);
-    word-break: break-all;
+/* Code breaks at its spaces only, on a phone too, where WordPress breaks words.
+   What is still too long for the card scrolls. */
+.hof-place-card > code {
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-wrap: normal;
+    word-break: normal;
 }
 
 .hof-place-card .hof-note {
+    max-width: 100%;
     margin: 0;
+    overflow-wrap: anywhere;
 }
 
 .hof-btn-sm {
@@ -1386,13 +1627,21 @@ body.toplevel_page_hooked-on-facets .wrap {
     gap: 10px;
     margin-bottom: 16px;
     padding: 12px 16px;
-    border: 1px solid var(--hof-color-coral-200);
+    border: 1px solid color-mix(in srgb, var(--hof-danger) 35%, var(--hof-surface));
     border-radius: var(--hof-radius-md);
     background: var(--hof-danger-tint);
 }
 
 .hof-banner > span {
     flex: 1 1 260px;
+}
+
+.hof-view > .hof-notice,
+.hof-view-facets > .hof-notice,
+.hof-tokens > .hof-notice,
+.hof-loops > .hof-notice,
+.hof-indexer > .hof-notice {
+    margin-bottom: 16px;
 }
 
 /* Numbers line up in columns and stat tiles. */
@@ -1405,7 +1654,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 /* ── Settings ─────────────────────────────────────────────────────────── */
 
 .hof-settings {
-    max-width: 800px;
+    max-width: 720px;
 }
 
 .hof-tabs {
@@ -1419,7 +1668,7 @@ body.toplevel_page_hooked-on-facets .wrap {
     margin-bottom: -1px;
     padding: 8px 12px;
     border: 0;
-    border-bottom: 2px solid transparent;
+    border-bottom: 1px solid transparent;
     background: none;
     color: var(--hof-muted);
     font: inherit;
@@ -1437,7 +1686,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 }
 
 .hof-settings-list {
-    padding: 4px 20px;
+    padding: 4px 24px;
     margin-bottom: 14px;
 }
 
@@ -1465,7 +1714,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 }
 
 .hof-settings-upsell {
-    padding: 16px;
+    padding: 20px 24px;
 }
 
 .hof-settings-upsell p {
@@ -1499,7 +1748,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 
 .hof-field-label {
     font-weight: 500;
-    font-size: 14px;
+    font-size: 13px;
 }
 
 .hof-field-help {
@@ -1508,33 +1757,27 @@ body.toplevel_page_hooked-on-facets .wrap {
 }
 
 .hof-field-warn {
-    color: var(--hof-danger);
+    color: var(--hof-danger-text);
 }
 
 .hof-field-error {
-    color: var(--hof-danger);
-    font-size: 0.75rem;
+    color: var(--hof-danger-text);
+    font-size: 13px;
     line-height: 1.4;
 }
 
-.hof-field.is-invalid .hof-input,
-.hof-field.is-invalid select.hof-input {
-    border-color: var(--hof-danger);
-}
-
-/* A save blocked by validation stays a (faded) primary button; the rows
-   carry the warning. Coral is reserved for the Help button. */
-.hof-btn-blocked {
-    cursor: not-allowed;
-}
-
-/* All field rules are scoped to #hof-admin-root so they beat WP's
-   wp-admin/css/forms.css — `.wp-admin select` is (0,1,1) and would
-   override an unscoped `.hof-input`. */
+/* Every field you type or choose in. The rules are scoped to #hof-admin-root
+   so they beat wp-admin/css/forms.css, which styles input[type="text"] and
+   .wp-core-ui select at (0,1,1). The background shorthand would erase the
+   arrow WordPress draws on a select. */
+#hof-admin-root .hof-pv-dates input,
+#hof-admin-root .hof-pv-search,
+#hof-admin-root .hof-pv-select,
 #hof-admin-root .hof-input {
-    background: var(--hof-surface);
-    border: 1px solid var(--hof-border);
+    background-color: var(--hof-surface);
+    border: 1px solid var(--hof-control-border);
     border-radius: var(--hof-radius-sm);
+    margin: 0;
     padding: 8px 12px;
     color: var(--hof-text);
     font: inherit;
@@ -1547,18 +1790,42 @@ body.toplevel_page_hooked-on-facets .wrap {
     transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
+#hof-admin-root .hof-pv-dates input:hover:not(:focus),
+#hof-admin-root .hof-pv-search:hover:not(:focus),
+#hof-admin-root .hof-pv-select:hover:not(:focus),
 #hof-admin-root .hof-input:hover:not(:focus) {
     border-color: var(--hof-faint);
 }
 
+/* The see-through outline turns visible in Windows high contrast, where the
+   ring (a shadow) is not drawn. */
+#hof-admin-root .hof-pv-dates input:focus,
+#hof-admin-root .hof-pv-search:focus,
+#hof-admin-root .hof-pv-select:focus,
+#hof-admin-root .hof-tk-css:focus,
 #hof-admin-root .hof-input:focus {
-    outline: none;
+    outline: 2px solid transparent;
     border-color: var(--hof-primary);
     box-shadow: var(--hof-focus-ring);
 }
 
+#hof-admin-root .hof-input:disabled {
+    background-color: var(--hof-tint);
+    color: var(--hof-muted);
+    cursor: not-allowed;
+}
+
+#hof-admin-root .hof-field.is-invalid .hof-input:not(:focus),
+#hof-admin-root .hof-ed-name[aria-invalid="true"]:not(:focus),
+#hof-admin-root .hof-input[aria-invalid="true"]:not(:focus) {
+    border-color: var(--hof-danger);
+}
+
+/* The arrow is WordPress's own, which goes to the left in a right-to-left language. */
+#hof-admin-root .hof-pv-select,
 #hof-admin-root select.hof-input {
     padding-right: 32px;
+    background-position: right 8px top 55%;
     cursor: pointer;
 }
 
@@ -1569,113 +1836,10 @@ body.toplevel_page_hooked-on-facets .wrap {
     margin-bottom: var(--hof-space);
 }
 
-.hof-preview-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.hof-preview-list label {
-    display: flex;
-    gap: 10px;
-    align-items: center;
-    cursor: not-allowed;
-    color: var(--hof-text);
-    background: var(--hof-surface);
-    border: 1px solid var(--hof-border);
-    border-radius: var(--hof-radius-md);
-    padding: 8px 12px;
-    font-size: 13px;
-}
-
-.hof-preview-list label input[type="checkbox"] {
-    accent-color: var(--hof-primary);
-    width: 14px;
-    height: 14px;
-    margin: 0;
-}
-
-.hof-preview-count {
-    margin-left: auto;
-    font-size: 0.75rem;
-    color: var(--hof-faint);
-    font-variant-numeric: tabular-nums;
-}
-
 .hof-preview-note {
     color: var(--hof-muted);
     font-size: 0.75rem;
     margin: var(--hof-space) 0 0 0;
-}
-
-.hof-preview-range {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 8px 4px;
-}
-
-.hof-preview-range input[type='range'] {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 100%;
-    height: 6px;
-    background: var(--hof-surface);
-    border: 1px solid var(--hof-border);
-    border-radius: var(--hof-radius-pill);
-    outline: none;
-    margin: 0;
-}
-
-.hof-preview-range input[type='range']::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    width: 16px;
-    height: 16px;
-    background: var(--hof-primary);
-    border-radius: 50%;
-    cursor: not-allowed;
-    border: 0;
-}
-
-.hof-preview-range input[type='range']::-moz-range-thumb {
-    width: 16px;
-    height: 16px;
-    background: var(--hof-primary);
-    border-radius: 50%;
-    cursor: not-allowed;
-    border: 0;
-}
-
-.hof-preview-range-bounds {
-    display: flex;
-    justify-content: space-between;
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    color: var(--hof-faint);
-}
-
-.hof-preview-swatches {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--hof-space);
-    align-items: flex-end;
-}
-
-.hof-preview-swatch {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    font-size: 0.75rem;
-    color: var(--hof-muted);
-}
-
-.hof-preview-swatch-visual {
-    border-radius: var(--hof-radius-sm);
-    border: 1px solid var(--hof-border);
 }
 
 .hof-preview-swiper {
@@ -1707,7 +1871,7 @@ body.toplevel_page_hooked-on-facets .wrap {
     z-index: 0;
 }
 
-/* Top card gets a coral border + a coral content block — pulls focus on the
+/* Top card gets a coral border + a coral content block: pulls focus on the
    canvas the same way the playground's editing card does. */
 .hof-preview-swiper-card:not(.hof-preview-swiper-card-back) {
     border-color: var(--hof-danger);
@@ -1755,7 +1919,6 @@ body.toplevel_page_hooked-on-facets .wrap {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 0.9rem;
 }
 
 .hof-preview-swiper-btn-skip { color: var(--hof-faint); }
@@ -1837,7 +2000,7 @@ body.toplevel_page_hooked-on-facets .wrap {
     width: 12px;
     height: 12px;
     border-radius: 50%;
-    border: 2px solid var(--hof-border);
+    border: 1px solid var(--hof-border);
     background: var(--hof-surface);
     flex: none;
 }
@@ -1887,15 +2050,7 @@ body.toplevel_page_hooked-on-facets .wrap {
     color: var(--hof-faint);
 }
 
-
 /* ── Design tokens ────────────────────────────────────────────────────── */
-
-.hof-tk-note {
-    min-height: 1.4em;
-    margin: 6px 0 0;
-    font-size: 0.8125rem;
-    color: var(--hof-good);
-}
 
 .hof-tk-grid {
     display: grid;
@@ -1905,7 +2060,7 @@ body.toplevel_page_hooked-on-facets .wrap {
     align-items: start;
 }
 
-@media (max-width: 900px) {
+@container view (max-width: 760px) {
     .hof-tk-grid {
         grid-template-columns: 1fr;
     }
@@ -1916,6 +2071,12 @@ body.toplevel_page_hooked-on-facets .wrap {
     padding: 20px;
 }
 
+/* The preview's last facet brings its own space below, as on the storefront.
+   It takes the place of the card's padding instead of adding to it. */
+.hof-tk-pad:has(> .hof-tk-shadow) {
+    padding-bottom: 0;
+}
+
 .hof-tk-side {
     display: grid;
     gap: 16px;
@@ -1924,7 +2085,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 
 .hof-tk-sec {
     margin: 0 0 10px;
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 600;
     color: var(--hof-text);
 }
@@ -1946,7 +2107,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 .hof-tk-row label {
     display: grid;
     gap: 1px;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 500;
 }
 
@@ -1958,32 +2119,51 @@ body.toplevel_page_hooked-on-facets .wrap {
     padding: 0;
 }
 
-.hof-tk-row .hof-input {
+#hof-admin-root .hof-tk-row .hof-input {
     grid-column: 3;
     min-width: 0;
 }
 
-.hof-tk-swatch {
+.hof-tk-row .hof-field-error {
+    grid-column: 1 / -1;
+    margin: 0;
+}
+
+#hof-admin-root .hof-tk-swatch {
     grid-column: 2;
     width: 32px;
     height: 32px;
     padding: 0;
     overflow: hidden;
-    border: 1px solid var(--hof-border);
+    border: 1px solid var(--hof-control-border);
     border-radius: var(--hof-radius-pill);
     background: none;
     cursor: pointer;
 }
 
-.hof-tk-shadow {
-    display: block;
+/* Browsers pad and frame the color inside the input; here it fills the circle. */
+#hof-admin-root .hof-tk-swatch::-webkit-color-swatch-wrapper {
+    padding: 0;
 }
 
-.hof-tk-css {
+#hof-admin-root .hof-tk-swatch::-webkit-color-swatch {
+    border: 0;
+}
+
+#hof-admin-root .hof-tk-swatch::-moz-color-swatch {
+    border: 0;
+}
+
+.hof-tk-shadow {
+    display: block;
+    margin-bottom: 20px;
+}
+
+#hof-admin-root .hof-tk-css {
     width: 100%;
     margin-top: 8px;
     padding: 9px 10px;
-    border: 1px solid var(--hof-border);
+    border: 1px solid var(--hof-control-border);
     border-radius: var(--hof-radius-sm);
     background: var(--hof-bg);
     color: var(--hof-text);
@@ -1991,6 +2171,14 @@ body.toplevel_page_hooked-on-facets .wrap {
     line-height: 1.5;
     resize: vertical;
     box-sizing: border-box;
+}
+
+/* An iPhone zooms in on a field with smaller text. WordPress does the same up
+   to this width. */
+@media (max-width: 782px) {
+    #hof-admin-root :is(input:not(.hof-ed-name), select, textarea) {
+        font-size: 16px;
+    }
 }
 
 .hof-tk-pre {
@@ -2042,9 +2230,10 @@ body.toplevel_page_hooked-on-facets .wrap {
     max-width: 520px;
 }
 
+/* Three cards fill the row, also where a fourth would fit. */
 .hof-dash-stats {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
     gap: 16px;
     margin-bottom: 32px;
 }
@@ -2129,8 +2318,8 @@ body.toplevel_page_hooked-on-facets .wrap {
     border-bottom: 0;
 }
 
-.hof-dash-facet[data-hof-draft] {
-    opacity: 0.6;
+.hof-dash-facet[data-hof-draft] .hof-dash-facet-name {
+    color: var(--hof-muted);
 }
 
 .hof-dash-facet-icon {
@@ -2150,6 +2339,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 
 .hof-dash-facet-text {
     min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .hof-dash-facet-name {
@@ -2163,6 +2353,33 @@ body.toplevel_page_hooked-on-facets .wrap {
     font-size: 13px;
     color: var(--hof-faint);
     margin: 1px 0 0;
+}
+
+/* Next to a name there is no room for the type and the status, so they go below it. */
+@container view (max-width: 560px) {
+    .hof-dash-facet {
+        grid-template-columns: 32px auto minmax(0, 1fr);
+        row-gap: 8px;
+    }
+
+    .hof-dash-facet-text {
+        grid-column: 2 / -1;
+    }
+
+    .hof-dash-facet > .hof-chip {
+        grid-column: 2;
+    }
+
+    .hof-dash-facet > .hof-pill {
+        justify-self: start;
+    }
+}
+
+/* The longest type, Intersection matrix, takes the whole line on the smallest phones. */
+@container view (max-width: 350px) {
+    .hof-dash-facet > .hof-pill {
+        grid-column: 2 / -1;
+    }
 }
 
 .hof-dash-empty {
@@ -2200,7 +2417,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 .hof-analytics-title {
     display: flex;
     align-items: center;
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 600;
     margin: 0 0 14px;
     color: var(--hof-text);
@@ -2212,20 +2429,23 @@ body.toplevel_page_hooked-on-facets .wrap {
     margin: 0;
 }
 
+/* One grid for all rows, so every bar starts at the same place whatever the
+   number after it. */
 .hof-analytics-bars {
     list-style: none;
     margin: 0;
     padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+    display: grid;
+    grid-template-columns: minmax(60px, 1fr) 2fr auto;
+    gap: 8px 10px;
 }
 
 .hof-analytics-bar-row {
     display: grid;
-    grid-template-columns: minmax(60px, 1fr) 2fr auto;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
     align-items: center;
-    gap: 10px;
+    margin: 0;
     font-size: 13px;
 }
 
@@ -2286,6 +2506,7 @@ body.toplevel_page_hooked-on-facets .wrap {
     border-radius: var(--hof-radius-md);
     padding: 12px 16px;
     margin: -16px 0 32px;
+    overflow-wrap: anywhere;
 }
 
 /* ── Playground (internally "bp", the screen's original name) ──────────── */
@@ -2296,85 +2517,6 @@ body.toplevel_page_hooked-on-facets .wrap {
     box-shadow: var(--hof-shadow-sm);
     overflow: hidden;
     background: var(--hof-surface);
-}
-
-.hof-bp-bar {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--hof-border);
-    background: var(--hof-surface);
-    color: var(--hof-muted);
-}
-
-.hof-bp-back {
-    display: inline-flex;
-    align-items: center;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--hof-muted);
-    cursor: pointer;
-}
-
-.hof-bp-back:hover {
-    color: var(--hof-text);
-}
-
-.hof-bp-sep {
-    flex-shrink: 0;
-    color: var(--hof-faint);
-}
-
-.hof-bp-crumb {
-    font-size: 14px;
-    color: var(--hof-muted);
-}
-
-.hof-bp-crumb-active {
-    font-weight: 500;
-    color: var(--hof-text);
-}
-
-.hof-bp-bar-actions {
-    display: flex;
-    gap: 6px;
-    margin-left: auto;
-}
-
-.hof-bp-chip,
-.hof-bp-deploy {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 34px;
-    padding: 6px 12px;
-    border: 1px solid var(--hof-border);
-    border-radius: var(--hof-radius-sm);
-    background: var(--hof-surface);
-    box-shadow: var(--hof-shadow-xs);
-    color: var(--hof-text);
-    font: inherit;
-    font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background-color 120ms ease;
-}
-
-.hof-bp-chip-icon {
-    padding: 6px 9px;
-}
-
-.hof-bp-chip:hover,
-.hof-bp-deploy:hover:not(:disabled) {
-    background: var(--hof-bg);
-}
-
-.hof-bp-deploy:disabled {
-    opacity: 0.5;
-    cursor: default;
 }
 
 .hof-bp-count {
@@ -2394,14 +2536,9 @@ body.toplevel_page_hooked-on-facets .wrap {
     grid-template-columns: minmax(0, 1fr) 280px;
 }
 
-@media (max-width: 1000px) {
+@container view (max-width: 690px) {
     .hof-bp-grid {
         grid-template-columns: 1fr;
-    }
-
-    .hof-bp-inspector {
-        border-top: 1px solid var(--hof-border);
-        border-left: 0;
     }
 }
 
@@ -2415,22 +2552,6 @@ body.toplevel_page_hooked-on-facets .wrap {
     flex-direction: column;
 }
 
-.hof-bp-results-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--hof-muted);
-    background: var(--hof-surface);
-    box-shadow: var(--hof-shadow-xs);
-    padding: 5px 12px;
-    border-radius: var(--hof-radius-pill);
-    border: 1px solid var(--hof-border);
-    align-self: flex-start;
-    margin-bottom: 18px;
-}
-
 .hof-bp-stage {
     display: flex;
     align-items: center;
@@ -2439,7 +2560,16 @@ body.toplevel_page_hooked-on-facets .wrap {
     flex: 1;
 }
 
+/* The preview is a picture: nothing in it reacts to the pointer. */
+.hof-bp-stage {
+    pointer-events: none;
+}
+
+/* Never squeezed, and on top: a deep deck's cards reach past the deck. */
 .hof-bp-action {
+    position: relative;
+    z-index: 1;
+    flex: none;
     width: 44px;
     height: 44px;
     border-radius: 50%;
@@ -2459,20 +2589,21 @@ body.toplevel_page_hooked-on-facets .wrap {
     border-color: var(--hof-text);
 }
 
-.hof-bp-action-include {
+.hof-bp-action-include,
+.hof-bp-action-include:hover {
     background: var(--hof-danger);
     border-color: var(--hof-danger);
     color: var(--hof-danger-tint);
 }
 
 .hof-bp-action-include:hover {
-    color: var(--hof-danger-tint);
     filter: brightness(0.95);
-    border-color: var(--hof-danger);
 }
 
 .hof-bp-deck {
     position: relative;
+    isolation: isolate;
+    flex: none;
     width: var(--hof-bp-card-w, 160px);
     height: calc(var(--hof-bp-card-h, 190px) + 8px);
     transition: width 180ms ease, height 180ms ease;
@@ -2481,6 +2612,21 @@ body.toplevel_page_hooked-on-facets .wrap {
 .hof-bp-deck.is-swipe .hof-bp-deck-top {
     transform: rotate(-3deg);
     transition: transform 220ms ease;
+}
+
+/* The top card swipes away once and comes back, to show the chosen animation:
+   420ms out, on the same curves as .hof-swiper-card in facets.css. */
+@keyframes hof-bp-swipe {
+    45% { transform: translateX(140px) rotate(7deg); opacity: 0; }
+    46% { transform: none; opacity: 0; }
+}
+
+.hof-bp-deck-top {
+    animation: hof-bp-swipe 930ms cubic-bezier(0.5, 0, 0.7, 1);
+}
+
+.hof-bp-deck-top[data-anim="Linear"] {
+    animation-timing-function: linear;
 }
 
 .hof-bp-deck-card {
@@ -2514,8 +2660,8 @@ body.toplevel_page_hooked-on-facets .wrap {
     position: absolute;
     top: -10px;
     right: -8px;
-    background: var(--hof-danger);
-    color: var(--hof-on-primary);
+    background: var(--hof-danger-text);
+    color: var(--hof-surface);
     padding: 2px 9px;
     border-radius: var(--hof-radius-pill);
     font-size: 11px;
@@ -2530,10 +2676,14 @@ body.toplevel_page_hooked-on-facets .wrap {
     transition: height 180ms ease;
 }
 
+/* One line: a long name would push the value out of the card. */
 .hof-bp-card-meta {
+    overflow: hidden;
     font-size: 11px;
     color: var(--hof-faint);
     margin: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .hof-bp-card-title {
@@ -2542,33 +2692,6 @@ body.toplevel_page_hooked-on-facets .wrap {
     color: var(--hof-text);
     margin: 3px 0 0;
     letter-spacing: -0.01em;
-}
-
-.hof-bp-response {
-    margin-top: 22px;
-}
-
-.hof-bp-response-label {
-    color: var(--hof-muted);
-    margin-bottom: 10px;
-    display: block;
-    font-size: 13px;
-}
-
-.hof-bp-response-bars {
-    display: flex;
-    gap: 6px;
-}
-
-.hof-bp-response-bar {
-    flex: 1;
-    height: 56px;
-    background: var(--hof-danger);
-    border-radius: var(--hof-radius-md);
-}
-
-.hof-bp-response-bar-muted {
-    background: var(--hof-tint);
 }
 
 /* Inspector (right) ───────────────────────────── */
@@ -2581,6 +2704,13 @@ body.toplevel_page_hooked-on-facets .wrap {
     flex-direction: column;
 }
 
+@container view (max-width: 690px) {
+    .hof-bp-inspector {
+        border-top: 1px solid var(--hof-border);
+        border-left: 0;
+    }
+}
+
 .hof-bp-inspector .hof-eyebrow {
     margin-bottom: 8px;
 }
@@ -2588,7 +2718,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 .hof-bp-inspector-title {
     margin: 0;
     font-size: 20px;
-    font-weight: 500;
+    font-weight: 600;
     color: var(--hof-text);
     letter-spacing: -0.02em;
 }
@@ -2610,43 +2740,6 @@ body.toplevel_page_hooked-on-facets .wrap {
     margin: 0 0 8px;
 }
 
-/* Segmented control */
-
-.hof-bp-segmented {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: 1fr;
-    gap: 2px;
-    padding: 3px;
-    background: var(--hof-tint);
-    border-radius: var(--hof-radius-sm);
-}
-
-.hof-bp-segmented-item {
-    font-size: 11px;
-    text-align: center;
-    padding: 6px 4px;
-    border-radius: calc(var(--hof-radius-sm) - 2px);
-    color: var(--hof-muted);
-    background: transparent;
-    border: 0;
-    cursor: pointer;
-    font: inherit;
-    font-size: 13px;
-    font-weight: 500;
-    transition: background 140ms ease, color 140ms ease;
-}
-
-.hof-bp-segmented-item:hover {
-    color: var(--hof-text);
-}
-
-.hof-bp-segmented-item.is-active {
-    background: var(--hof-surface);
-    box-shadow: var(--hof-shadow-xs);
-    color: var(--hof-text);
-}
-
 /* Slider */
 
 .hof-bp-slider {
@@ -2655,19 +2748,32 @@ body.toplevel_page_hooked-on-facets .wrap {
     gap: 10px;
 }
 
+/* The input is 24px high to be easy to hit; the line in it is the track. */
 .hof-bp-slider-input {
     flex: 1;
     -webkit-appearance: none;
     appearance: none;
-    height: 4px;
-    background: var(--hof-tint);
-    border-radius: var(--hof-radius-pill);
-    outline: none;
+    height: 24px;
+    margin: 0;
+    background: transparent;
     padding: 0;
+}
+
+.hof-bp-slider-input::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: var(--hof-radius-pill);
+    background: var(--hof-control-border);
+}
+
+.hof-bp-slider-input::-moz-range-track {
+    height: 4px;
+    border-radius: var(--hof-radius-pill);
+    background: var(--hof-control-border);
 }
 
 .hof-bp-slider-input::-webkit-slider-thumb {
     -webkit-appearance: none;
+    margin-top: -5px; /* centers it on the 4px track */
     width: 14px;
     height: 14px;
     background: var(--hof-primary);
@@ -2694,47 +2800,6 @@ body.toplevel_page_hooked-on-facets .wrap {
     text-align: right;
 }
 
-/* Radio group */
-
-.hof-bp-radio-group {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.hof-bp-radio {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    color: var(--hof-muted);
-    cursor: pointer;
-    transition: color 140ms ease;
-}
-
-.hof-bp-radio.is-active { color: var(--hof-text); }
-
-.hof-bp-radio input[type="radio"] {
-    position: absolute;
-    opacity: 0;
-    pointer-events: none;
-}
-
-.hof-bp-radio-dot {
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: transparent;
-    border: 1px solid var(--hof-border);
-    display: inline-block;
-    transition: background 140ms ease, border-color 140ms ease;
-}
-
-.hof-bp-radio.is-active .hof-bp-radio-dot {
-    background: var(--hof-primary);
-    border-color: var(--hof-primary);
-}
-
 .hof-bp-inspector-cta {
     margin-top: auto;
     padding-top: 16px;
@@ -2742,82 +2807,54 @@ body.toplevel_page_hooked-on-facets .wrap {
 }
 
 .hof-bp-sync {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
     width: 100%;
-    padding: 10px;
-    font-size: 13px;
-    font-weight: 500;
 }
 
 /* ── Indexer view ─────────────────────────────────────────────────────── */
 
-.hof-indexer {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-}
-
-.hof-indexer-blurb {
-    margin: 0;
-    color: var(--hof-muted);
-    font-size: 15px;
-    line-height: 1.6;
-    max-width: 720px;
-}
-
-.hof-indexer-blurb code {
-    background: var(--hof-bg);
-    border: 1px solid var(--hof-border);
-    border-radius: 4px;
-    padding: 1px 5px;
-    font-family: var(--hof-font-mono);
-    font-size: 12.5px;
-    color: var(--hof-text);
-}
-
-.hof-indexer-toast,
-.hof-indexer-error {
+/* One notice for every screen (ui/Notice.jsx); --tone is the only difference
+   between good news and an error. */
+.hof-notice {
+    --tone: var(--hof-primary);
     display: flex;
     align-items: center;
     gap: 8px;
     padding: 10px 14px;
-    border-radius: var(--hof-radius-md, 6px);
+    border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
+    border-radius: var(--hof-radius-md);
+    background: color-mix(in srgb, var(--tone) 6%, transparent);
     font-size: 13px;
-    border: 1px solid;
-}
-
-.hof-indexer-toast {
-    background: color-mix(in srgb, var(--hof-primary) 6%, transparent);
-    border-color: color-mix(in srgb, var(--hof-primary) 35%, transparent);
     color: var(--hof-text);
 }
 
-.hof-indexer-toast svg {
-    color: var(--hof-primary);
-    flex-shrink: 0;
+.hof-notice-error {
+    --tone: var(--hof-danger);
 }
 
-.hof-indexer-error {
-    background: color-mix(in srgb, var(--hof-danger) 6%, transparent);
-    border-color: color-mix(in srgb, var(--hof-danger) 45%, transparent);
-    color: var(--hof-text);
+.hof-notice > svg {
+    flex: none;
+    color: var(--tone);
 }
 
-.hof-indexer-error svg {
-    color: var(--hof-danger);
-    flex-shrink: 0;
+.hof-notice > span {
+    flex: 1;
 }
 
-.hof-indexer-facets {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+/* Room around a notice inside a screen. */
+.hof-ai-settings-section > .hof-notice,
+.hof-notice + .hof-ai-settings-input-row,
+.hof-note + .hof-ai-settings-input-row,
+.hof-note + .hof-settings-list {
+    margin-top: 14px;
+}
+
+.hof-bp-inspector > .hof-notice,
+.hof-lp > .hof-notice {
+    margin-bottom: 14px;
+}
+
+.hof-step > .hof-notice {
+    margin-top: 8px;
 }
 
 /* Rotating refresh icon while a reindex is in flight. */
@@ -2829,31 +2866,6 @@ body.toplevel_page_hooked-on-facets .wrap {
     animation: hof-spin 0.9s linear infinite;
 }
 
-/* ── Query loops view ─────────────────────────────────────────────────── */
-
-.hof-loops {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-}
-
-.hof-loops-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.hof-loops-sig {
-    font-family: var(--hof-font-mono);
-    font-size: 13px;
-    color: var(--hof-text);
-    background: transparent;
-    padding: 0;
-}
-
 /* ── Playground — facet picker, grid variant, toast ───────────────────── */
 
 .hof-bp-facet-picker {
@@ -2861,41 +2873,6 @@ body.toplevel_page_hooked-on-facets .wrap {
     flex-wrap: wrap;
     gap: 4px;
     margin: 4px 0 14px;
-}
-
-.hof-bp-facet-chip {
-    appearance: none;
-    background: var(--hof-bg);
-    border: 1px solid var(--hof-border);
-    color: var(--hof-muted);
-    border-radius: var(--hof-radius-pill, 999px);
-    padding: 4px 11px;
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
-}
-
-.hof-bp-facet-chip:hover {
-    color: var(--hof-text);
-    border-color: var(--hof-faint);
-}
-
-.hof-bp-facet-chip.has-draft::after {
-    content: "";
-    display: inline-block;
-    width: 6px;
-    height: 6px;
-    margin-left: 6px;
-    border-radius: 50%;
-    background: var(--hof-danger);
-    vertical-align: middle;
-}
-
-.hof-bp-facet-chip.is-active {
-    background: var(--hof-primary);
-    border-color: var(--hof-primary);
-    color: var(--hof-on-primary);
 }
 
 /* Grid variant — 2×3 mini-card matrix to preview the non-deck layout. */
@@ -2930,42 +2907,6 @@ body.toplevel_page_hooked-on-facets .wrap {
     font-size: 10px;
 }
 
-.hof-bp-toast {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
-    margin-top: 8px;
-    border-radius: var(--hof-radius-md, 6px);
-    font-size: 11.5px;
-    border: 1px solid;
-}
-
-.hof-bp-toast-ok {
-    background: color-mix(in srgb, var(--hof-primary) 8%, transparent);
-    border-color: color-mix(in srgb, var(--hof-primary) 40%, transparent);
-    color: var(--hof-text);
-}
-
-.hof-bp-toast-ok svg {
-    color: var(--hof-primary);
-}
-
-.hof-bp-toast-err {
-    background: color-mix(in srgb, var(--hof-danger) 8%, transparent);
-    border-color: color-mix(in srgb, var(--hof-danger) 50%, transparent);
-    color: var(--hof-text);
-}
-
-.hof-bp-toast-err svg {
-    color: var(--hof-danger);
-}
-
-.hof-bp-sync:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-}
-
 /* ── AI settings ─────────────────────────────────────────────────────────── */
 
 .hof-ai-settings {
@@ -2975,40 +2916,9 @@ body.toplevel_page_hooked-on-facets .wrap {
     gap: 24px;
 }
 
-.hof-ai-settings-header {
-    display: flex;
-    gap: 14px;
-    align-items: flex-start;
-}
-
-.hof-ai-settings-icon {
-    display: inline-grid;
-    place-items: center;
-    width: 40px;
-    height: 40px;
-    border-radius: var(--hof-radius-md);
-    background: var(--hof-primary-tint);
-    color: var(--hof-primary);
-    flex-shrink: 0;
-}
-
-.hof-ai-settings-title {
-    margin: 0 0 4px;
-    font-size: 1.25rem;
-    font-weight: 600;
-    color: var(--hof-text);
-}
-
-.hof-ai-settings-sub {
-    margin: 0;
-    color: var(--hof-muted);
-    font-size: 0.9375rem;
-    line-height: 1.5;
-}
-
-.hof-ai-settings-sub em {
-    color: var(--hof-text);
-    font-style: italic;
+/* The gap is enough. */
+.hof-ai-settings > .hof-view-header {
+    margin-bottom: 0;
 }
 
 .hof-ai-settings-section {
@@ -3067,15 +2977,6 @@ body.toplevel_page_hooked-on-facets .wrap {
     color: var(--hof-muted);
 }
 
-.hof-ai-settings-row code,
-.hof-ai-settings-list code {
-    font-family: var(--hof-font-mono);
-    background: color-mix(in srgb, var(--hof-text) 4%, transparent);
-    padding: 1px 6px;
-    border-radius: 4px;
-    font-size: 0.8125em;
-}
-
 .hof-ai-settings-input-row {
     display: flex;
     flex-direction: column;
@@ -3092,98 +2993,26 @@ body.toplevel_page_hooked-on-facets .wrap {
     display: flex;
     align-items: center;
     gap: 8px;
+    min-height: 24px;
     font-size: 0.8125rem;
     font-weight: 500;
     color: var(--hof-text);
-}
-
-.hof-ai-settings-input-wrap {
-    position: relative;
-    display: flex;
-    align-items: center;
-}
-
-.hof-ai-settings-input-icon {
-    position: absolute;
-    left: 10px;
-    color: var(--hof-muted);
-    display: inline-grid;
-    place-items: center;
-    pointer-events: none;
-}
-
-.hof-ai-settings-input {
-    width: 100%;
-    padding: 9px 12px 9px 34px;
-    border: 1px solid var(--hof-border);
-    border-radius: var(--hof-radius-sm);
-    background: var(--hof-surface);
-    box-shadow: var(--hof-shadow-xs);
-    color: var(--hof-text);
-    font-family: var(--hof-font-mono);
-    font-size: 0.875rem;
-    transition: border-color 120ms ease, box-shadow 120ms ease;
-}
-
-.hof-ai-settings-input:focus {
-    outline: none;
-    border-color: var(--hof-primary);
-    box-shadow: var(--hof-focus-ring);
-}
-
-.hof-ai-settings-input:disabled {
-    background: var(--hof-tint);
-    cursor: not-allowed;
 }
 
 .hof-ai-settings-actions {
     display: flex;
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 8px;
 }
 
-.hof-ai-settings-btn {
-    min-height: 36px;
-    padding: 8px 14px;
-    border-radius: var(--hof-radius-sm);
-    border: 1px solid transparent;
-    font-size: 0.875rem;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background 160ms ease, color 160ms ease, border-color 160ms ease;
+.hof-license-manage {
+    margin-top: 14px;
 }
 
-.hof-ai-settings-btn:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
+/* A switch stands at the end of its line, as in the list of post types. */
+.hof-ai-settings-label > .hof-switch {
+    margin-left: auto;
 }
-
-.hof-ai-settings-btn--primary {
-    background: var(--hof-primary);
-    color: var(--hof-on-primary);
-}
-
-.hof-ai-settings-btn--primary:not(:disabled):hover {
-    background: var(--hof-primary-deep);
-}
-
-.hof-ai-settings-btn--ghost {
-    background: transparent;
-    color: var(--hof-muted);
-    border-color: var(--hof-border);
-}
-
-.hof-ai-settings-btn--ghost:not(:disabled):hover {
-    color: var(--hof-danger);
-    border-color: var(--hof-danger);
-}
-
-.hof-ai-settings-msg {
-    margin: 4px 0 0;
-    font-size: 0.8125rem;
-}
-
-.hof-ai-settings-msg--error { color: var(--hof-danger); }
-.hof-ai-settings-msg--ok    { color: var(--hof-primary); }
 
 .hof-ai-settings-list {
     margin: 0;
@@ -3217,8 +3046,8 @@ body.toplevel_page_hooked-on-facets .wrap {
 }
 
 .hof-preview-ask-icon {
+    flex: none;
     color: var(--hof-primary);
-    line-height: 1;
 }
 
 .hof-preview-ask-placeholder {
@@ -3237,7 +3066,6 @@ body.toplevel_page_hooked-on-facets .wrap {
     border-radius: var(--hof-radius-sm);
     background: var(--hof-primary);
     color: var(--hof-surface);
-    font-size: 0.75rem;
 }
 
 .hof-preview-ask-heard {
@@ -3282,7 +3110,7 @@ body.toplevel_page_hooked-on-facets .wrap {
     justify-content: center;
     gap: 8px;
     padding: 14px 10px;
-    border: 1.5px dashed var(--hof-border);
+    border: 1px dashed var(--hof-border);
     border-radius: var(--hof-radius-md);
     background: color-mix(in srgb, var(--hof-primary) 3%, transparent);
     color: var(--hof-faint);
@@ -3291,7 +3119,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 
 .hof-preview-visual-icon {
     color: var(--hof-primary);
-    font-size: 1.1rem;
+    vertical-align: -2px;
 }
 
 .hof-preview-visual-result {
@@ -3316,13 +3144,6 @@ body.toplevel_page_hooked-on-facets .wrap {
     flex-direction: column;
     gap: 2px;
     font-size: 0.75rem;
-}
-
-.hof-preview-visual-readout code {
-    font-family: var(--hof-font-mono);
-    color: var(--hof-muted);
-    background: transparent;
-    padding: 0;
 }
 
 .hof-preview-visual-match {
@@ -3382,7 +3203,7 @@ body.toplevel_page_hooked-on-facets .wrap {
 
 .hof-pill-pro {
     background: var(--hof-primary-tint);
-    color: var(--hof-primary);
+    color: var(--hof-primary-text);
     font-weight: 600;
 }
 
@@ -3481,8 +3302,8 @@ body.toplevel_page_hooked-on-facets .wrap {
     text-decoration: none;
 }
 
-.hof-drawer-doc:hover {
-    color: var(--hof-primary);
+.hof-drawer a.hof-drawer-doc:hover {
+    color: var(--hof-primary-text);
 }
 
 .hof-drawer-doc span {
@@ -3506,17 +3327,6 @@ body.toplevel_page_hooked-on-facets .wrap {
     color: var(--hof-muted);
 }
 
-.hof-drawer a {
-    color: var(--hof-primary);
-}
-
 .hof-drawer a.hof-drawer-doc {
     color: var(--hof-text);
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .hof-scrim,
-    .hof-drawer {
-        transition: none;
-    }
 }

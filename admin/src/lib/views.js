@@ -10,8 +10,8 @@ import {
     IconSparkles,
 } from '@tabler/icons-react';
 
-// The nine admin screens. All stay; the rail only groups them. Ids are
-// stable (routes, help topics); labels are what a store owner reads.
+// The nine admin screens. All stay; the rail only groups them. Ids are stable
+// (addresses, help topics); labels are what a store owner reads.
 export const VIEWS = [
     { id: 'dashboard',  label: 'Dashboard',   section: 'Build',  Icon: IconLayoutGrid },
     { id: 'facets',     label: 'Facets',      section: 'Build',  Icon: IconFilter },
@@ -26,7 +26,14 @@ export const VIEWS = [
 
 export const SECTION_ORDER = ['Build', 'Design', 'Setup'];
 
-// The License screen belongs to the HOF Pro add-on, so without it the rail
-// shows eight entries — the same as before this layout.
-export const availableViews = (proActive) =>
-    proActive ? VIEWS : VIEWS.filter((v) => v.id !== 'license');
+/**
+ * The screens this site has. License comes with Pro, and the Playground only
+ * tunes Swipe deck facets, so it needs a site that offers that type.
+ *
+ * @param {{ proActive: boolean, displays?: string[] }} site
+ */
+export const availableViews = ({ proActive, displays = [] }) => VIEWS.filter(({ id }) => {
+    if (id === 'license') return proActive;
+    if (id === 'blueprint') return displays.includes('swiper');
+    return true;
+});

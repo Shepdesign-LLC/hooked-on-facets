@@ -3,43 +3,77 @@
 
 const bootstrap = typeof window !== 'undefined' ? window.hofAdmin || {} : {};
 
-// `acceptErrorBody`: on a 4xx/5xx, resolve with the JSON body plus its
+// WordPress no longer takes the nonce this page has: it was open for a day, or
+// its user logged out.
+export const SESSION_EXPIRED = 'rest_cookie_invalid_nonce';
+
+// fetch() rejects with a TypeError when there was no answer at all, and in words
+// like "Failed to fetch". A request that was called off on purpose stays as it is.
+const noAnswer = (e) => {
+    throw e instanceof TypeError ? new Error('Could not reach your site. Check your connection and try again.') : e;
+};
+
+/**
+ * Get a fresh nonce, for this request and all that follow. False when there is
+ * none to get, because nobody is logged in.
+ */
+async function renewNonce() {
+    const res = await fetch(`${window.ajaxurl}?action=rest-nonce`, { credentials: 'same-origin' }).catch(() => null);
+    const nonce = res?.ok ? (await res.text()).trim() : '';
+    // Some sites answer a logged-out visitor with a login page.
+    if (!/^\w+$/.test(nonce)) return false;
+    bootstrap.nonce = nonce;
+    return true;
+}
+
+// On a 4xx/5xx this throws an Error with the server's own message, and its
+// `status` and `code`. `acceptErrorBody`: resolve with the JSON body plus its
 // `httpStatus` instead of throwing, for routes whose error body carries a
 // message meant for the admin (the license routes).
-async function request(path, { acceptErrorBody = false, ...options } = {}) {
+export async function request(path, { acceptErrorBody = false, ...options } = {}) {
     const base = bootstrap.restUrl || '/wp-json/hof/v1/';
     const rel = String(path).replace(/^\//, '');
     // With plain permalinks the base is `…/index.php?rest_route=/hof/v1/`, which
     // already owns the `?`, so a path's own query string has to join with `&`.
     const url = base.includes('?') ? base + rel.replace('?', '&') : base + rel;
 
-    const headers = {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        ...(options.headers || {}),
-    };
-    if (bootstrap.nonce) {
-        headers['X-WP-Nonce'] = bootstrap.nonce;
-    }
-
-    const res = await fetch(url, { credentials: 'same-origin', ...options, headers });
-
-    if (!res.ok && acceptErrorBody) {
-        const body = await res.json().catch(() => null);
-        if (body && typeof body === 'object') {
-            return { ...body, httpStatus: res.status };
+    const send = () => {
+        const headers = {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            ...(options.headers || {}),
+        };
+        if (bootstrap.nonce) {
+            headers['X-WP-Nonce'] = bootstrap.nonce;
         }
+        return fetch(url, { credentials: 'same-origin', ...options, headers }).catch(noAnswer);
+    };
+    const refusal = (res) => (res.ok ? null : res.json().catch(() => null));
+
+    let res = await send();
+    let body = await refusal(res);
+    // WordPress checks the nonce before the route runs, so nothing happens twice.
+    if (body?.code === SESSION_EXPIRED && await renewNonce()) {
+        res = await send();
+        body = await refusal(res);
     }
 
     if (!res.ok) {
-        let detail = '';
-        try {
-            const body = await res.json();
-            detail = body?.message || JSON.stringify(body);
-        } catch {
-            detail = await res.text().catch(() => '');
+        if (body?.code === SESSION_EXPIRED) {
+            // Said on every screen, also where there is nothing to save.
+            body.message = 'Your WordPress session has expired. Log in again in another tab, then try again.';
+        } else if (body?.code === 'internal_server_error') {
+            // WordPress sends its error page, in HTML.
+            body.message = 'Your site stopped with a critical error. Its PHP error log says why.';
         }
-        throw new Error(`${res.status} ${res.statusText}${detail ? ` — ${detail}` : ''}`);
+        if (acceptErrorBody && body && typeof body === 'object') {
+            return { ...body, httpStatus: res.status };
+        }
+        const status = `${res.status} ${res.statusText}`.trim();
+        throw Object.assign(new Error(body?.message || `The server answered ${status}.`), {
+            status: res.status,
+            code: body?.code,
+        });
     }
 
     return res.json();
@@ -47,10 +81,12 @@ async function request(path, { acceptErrorBody = false, ...options } = {}) {
 
 export const listFacets = () => request('facets');
 
-export const saveFacets = (facets) =>
+// `revision` is the one that came with the facets this list started from. If
+// somebody saved since then, the server refuses with code `hof_facets_changed`.
+export const saveFacets = (facets, revision) =>
     request('facets', {
         method: 'PUT',
-        body: JSON.stringify({ facets }),
+        body: JSON.stringify({ facets, revision }),
     });
 
 export const reindex = () => request('reindex', { method: 'POST' });

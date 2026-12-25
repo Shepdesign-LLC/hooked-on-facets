@@ -48,12 +48,12 @@ namespace HookedOnFacets\Integrations;
 
 use HookedOnFacets\Contracts\Bootable;
 use HookedOnFacets\Filter\IdResolver;
-use HookedOnFacets\Filter\Resolver;
 use HookedOnFacets\Telemetry\LoopHookRecorder;
 
 defined( 'ABSPATH' ) || exit;
 
 final class Bricks implements Bootable {
+    use FiltersLoops;
 
     /**
      * Cache the per-request binding-class list so a slow filter callback
@@ -112,23 +112,7 @@ final class Bricks implements Bootable {
             return $query_vars;
         }
 
-        $filter_state = Resolver::parse_request_filters();
-        if ( empty( $filter_state ) ) {
-            return $query_vars;
-        }
-
-        $ids = $this->resolver->resolve_ids( $filter_state );
-        if ( $ids === null ) {
-            return $query_vars; // No recognized filters resolved → leave loop alone.
-        }
-
-        // [0] is the canonical "no results" sentinel for post__in — matches
-        // QueryHook's and the Elementor bridge's behavior on the same case.
-        $query_vars['post__in'] = ! empty( $ids ) ? $ids : [ 0 ];
-
-        $this->recorder?->record_loop_hook( 'bricks:' . $this->guess_post_type( $query_vars ) );
-
-        return $query_vars;
+        return $this->narrow( 'bricks', $query_vars );
     }
 
     /**
@@ -190,16 +174,5 @@ final class Bricks implements Bootable {
 
     private function is_bricks_loaded(): bool {
         return class_exists( '\Bricks\Elements' );
-    }
-
-    /**
-     * @param array<string, mixed> $query_vars
-     */
-    private function guess_post_type( array $query_vars ): string {
-        $pt = $query_vars['post_type'] ?? '';
-        if ( is_array( $pt ) ) {
-            $pt = $pt[0] ?? '';
-        }
-        return is_string( $pt ) && $pt !== '' ? $pt : 'unknown';
     }
 }

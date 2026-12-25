@@ -124,7 +124,7 @@
     --hof-control-size:  20px;   /* checkbox + radio box */
     /* Checkbox and radio are drawn by the plugin, not the browser, so they
        look the same on every OS and theme. The input stays a real input. */
-    --hof-control-radius:   6px;
+    --hof-control-radius:   min(6px, var(--hof-radius-sm));
     --hof-control-border-w: 1.5px;
     --hof-control-border:   color-mix(in oklab, var(--hof-muted) 45%, var(--hof-surface));
     --hof-control-bg:       var(--hof-surface);
@@ -163,7 +163,7 @@
     --hof-swatch-radius:     var(--hof-radius-lg);
     --hof-swatch-bg:         #EFEEEA;
     --hof-swatch-shadow:     var(--hof-shadow-sm);
-    --hof-swatch-selected:   var(--hof-primary);
+    --hof-swatch-selected:   var(--hof-primary-text);
     --hof-swatch-selected-w: 2px;
     --hof-swatch-initial-color: var(--hof-muted);
     --hof-swatch-hover-accent:  var(--hof-swatch-selected);
@@ -259,6 +259,50 @@
     align-items: center;
     gap: var(--hof-option-gap);
     cursor: pointer;
+}
+
+/* Styles of WooCommerce for block themes give every label on the shop's pages
+   room for a form field below it. Here the field is in the label. */
+.hof-facet .hof-facet-option > label,
+.hof-facet .hof-hierarchy-label,
+.hof-facet .hof-facet-swatch-tile,
+.hof-facet .hof-toggle-label,
+.hof-facet .hof-wheel-option,
+.hof-facet .hof-bin-toggle {
+    margin-bottom: 0;
+}
+
+/* The highlight of a row is wider than the facet. Where a column has no room for
+   that, as on a phone, it is cut off: with this it can't make the page wider. Nor
+   can the tooltip of a swatch, which is there all the time and only invisible. */
+.hof-facet-checkbox .hof-facet-fieldset,
+.hof-facet-radio .hof-facet-fieldset,
+.hof-facet-swatches {
+    contain: layout;
+}
+
+/* A word that is longer than a phone is wide breaks at the edge. The boxes around
+   a name are otherwise as wide as its longest word, and push its number or its x
+   off the screen. */
+.hof-facet-fieldset,
+.hof-facet .hof-facet-option > label,
+.hof-hierarchy-row > details,
+.hof-wheel-option-item,
+.hof-active-filters-chip,
+.hof-active-filters-link {
+    min-width: 0;
+}
+
+.hof-wheel-option {
+    max-width: 100%;
+}
+
+.hof-facet-name,
+.hof-wheel-option-name,
+.hof-swiper-card-name,
+.hof-active-filters-chip-label {
+    min-width: 0;
+    overflow-wrap: break-word;
 }
 
 .hof-facet .hof-facet-option > label::after {
@@ -396,6 +440,12 @@
     transition: background-color 120ms ease, color 120ms ease;
 }
 
+/* On a search that finds very many items, nobody counts. */
+.hof-facet-count:empty,
+.hof-btn__count:empty {
+    display: none;
+}
+
 .hof-facet-empty {
     color: var(--hof-muted);
     margin: 0;
@@ -520,6 +570,7 @@
 }
 
 .hof-facet-swatch-item {
+    min-width: 0;
     margin: 0;
     padding: 0;
 }
@@ -670,22 +721,21 @@
 .hof-facet-swatch-name {
     color: var(--hof-text);
     font-weight: 500;
-    max-width: calc(var(--hof-swatch-size) + 24px);
+    max-width: 100%;
     text-align: center;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.hof-facet-swatch-tile .hof-facet-count {
+.hof-facet-swatch-text .hof-facet-count {
     margin-left: 0;
-    font-size: 0.6875rem;
-    color: var(--hof-muted);
-    font-variant-numeric: tabular-nums;
 }
 
 /* WP-style sr-only — duplicated so we don't depend on a theme class.
-   Swatch, matrix and wheel inputs all carry it. */
+   Swatch, matrix and wheel inputs all carry it; hof-sr-only is the line that
+   tells a screen reader how many products match. */
+.hof-sr-only,
 .hof-facet .screen-reader-text {
     position: absolute !important;
     width: 1px;
@@ -713,8 +763,8 @@
     --hof-swiper-card-w: 240px;
     --hof-swiper-card-h: 300px;
     --hof-swiper-back-offset: 8px;
-    /* Default card background when neither --hof-swiper-color nor
-       --hof-swiper-image is supplied by the per-term meta. */
+    /* Shows where the per-term meta supplies neither --hof-swiper-color nor
+       --hof-swiper-image, or a color that no browser knows. */
     --hof-swiper-card-bg: #EFEEEA;
 }
 
@@ -731,10 +781,7 @@
 .hof-swiper-card {
     position: absolute;
     inset: 0;
-    background: var(--hof-swiper-color, var(--hof-swiper-card-bg));
-    background-image: var(--hof-swiper-image, none);
-    background-size: cover;
-    background-position: center;
+    background: var(--hof-swiper-card-bg);
     border-radius: var(--hof-radius-xl);
     border: var(--hof-input-border-w) solid var(--hof-border);
     box-shadow: var(--hof-shadow-sm);
@@ -763,18 +810,22 @@
 .hof-swiper-card-visual {
     position: absolute;
     inset: 0;
-    background: var(--hof-swiper-card-bg);
+    background-color: var(--hof-swiper-color, transparent);
+    background-image: var(--hof-swiper-image, none);
+    background-size: cover;
+    background-position: center;
     z-index: -1;
 }
 
 /* Brand bans decorative gradients, but this scrim is functional: it keeps
    the label legible when the card has a background image. Solid would
-   blot out the image; this is the minimal compromise. */
+   blot out the image; this is the minimal compromise. Behind the text it is
+   dark enough for white letters on a white picture (4.5:1). */
 .hof-swiper-card-text {
     position: absolute;
     inset: auto 0 0 0;
-    padding: 12px 14px;
-    background: linear-gradient(180deg, transparent 0%, rgba(26, 26, 25, 0.6) 100%);
+    padding: 28px 14px 12px;
+    background: linear-gradient(180deg, transparent, rgba(26, 26, 25, 0.62) 24px);
     color: #fff;
     display: flex;
     justify-content: space-between;
@@ -784,7 +835,8 @@
 }
 
 .hof-swiper-card-text .hof-facet-count {
-    color: rgba(255, 255, 255, 0.85);
+    background: rgba(26, 26, 25, 0.35);
+    color: inherit;
     font-weight: 400;
 }
 
@@ -982,6 +1034,12 @@
     gap: 6px;
 }
 
+/* The list is for screen readers; its chips wrap with the text around them. */
+.hof-active-filters-list,
+.hof-active-filters-item {
+    display: contents;
+}
+
 .hof-active-filters-eyebrow {
     font-size: var(--hof-font-size-xs);
     color: var(--hof-muted);
@@ -1016,6 +1074,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex-shrink: 0;
     width: 22px;
     height: 22px;
     border-radius: 50%;
@@ -1049,6 +1108,45 @@
     color: var(--hof-primary-text);
 }
 
+/* A chip and "Clear all" are links that look like buttons: the link takes all of
+   the room, and neither a theme's color and line for links nor the capitals of a
+   sidebar are for them. */
+.hof-active-filters-chip,
+.hof-active-filters-clear {
+    position: relative;
+    box-sizing: border-box;
+    letter-spacing: normal;
+    text-transform: none;
+}
+
+.hof-active-filters .hof-active-filters-chips .hof-active-filters-link {
+    border-radius: inherit;
+    color: inherit;
+    text-decoration: none;
+}
+
+.hof-active-filters-chip .hof-active-filters-link {
+    display: inline-flex;
+    align-items: center;
+    gap: inherit;
+}
+
+.hof-active-filters-link::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+}
+
+.hof-active-filters-link:focus-visible {
+    outline: none;
+}
+
+.hof-active-filters-link:focus-visible::after {
+    outline: var(--hof-focus-ring-w) solid var(--hof-focus-ring);
+    outline-offset: 2px;
+}
+
 /* Reset link */
 .hof-reset {
     display: inline-block;
@@ -1063,13 +1161,14 @@
     color: var(--hof-primary);
 }
 
-/* Results region — minimal styling. The theme owns the cards inside;
-   we just give a tiny refresh affordance via opacity. */
-.hof-results {
+/* Lists whose next items are on their way. The theme owns what is in them, so
+   they are only dimmed. */
+.hof-results,
+[data-hof-loading] {
     transition: opacity 200ms ease;
 }
 
-.hof-results[data-hof-loading] {
+[data-hof-loading] {
     opacity: 0.55;
 }
 
@@ -1171,7 +1270,7 @@
 .hof-pagination-last:hover,
 .hof-pagination-prev:hover,
 .hof-pagination-next:hover {
-    color: var(--hof-primary);
+    color: var(--hof-primary-text);
 }
 
 /* Ellipsis gap — non-interactive spacer between distant page numbers. */
@@ -1659,10 +1758,6 @@
     padding-left: calc(12px + var(--hof-option-gap));
 }
 
-.hof-hierarchy-has-children > details > summary .hof-hierarchy-label {
-    flex: 1;
-}
-
 .hof-hierarchy-has-children > details[open] > summary::before {
     transform: rotate(90deg);
 }
@@ -1720,7 +1815,7 @@
 
 .hof-visual-dna-drop-icon {
     font-size: 1.4rem;
-    color: var(--hof-primary);
+    color: var(--hof-primary-text);
     line-height: 1;
 }
 
@@ -2219,7 +2314,7 @@
 .hof-bin-clear {
     background: none;
     border: none;
-    color: var(--hof-primary);
+    color: var(--hof-primary-text);
     cursor: pointer;
     font-size: 0.8125rem;
     text-decoration: underline;
@@ -2250,9 +2345,17 @@
     font-size: var(--hof-btn-font-size);
     font-weight: 500;
     line-height: 1.2;
+    overflow-wrap: anywhere; /* The name is bare text, which only gets narrower this way. */
     cursor: pointer;
     transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease,
         box-shadow 140ms ease, transform 140ms ease;
+}
+
+/* Room above and below a name of several lines. A button of one line stays as
+   high as --hof-btn-height says. */
+.hof-btn,
+.hof-wheel-option {
+    padding-block: min(8px, (var(--hof-btn-height) - 1.25em - 2px) / 2);
 }
 
 .hof-btn:active:not(:disabled) {
@@ -2321,13 +2424,15 @@
 /* ── Dark themes ────────────────────────────────────────────────────────
    Facets follow the theme, not the OS: a light theme on a dark-mode laptop
    stays light. Any of the common theme switches flips the neutrals; brand
-   colors are left alone, so a saved --hof-primary still applies. Opt a
-   page out with data-hof-theme="light" on <html> or <body>.
+   colors are left alone, so a saved --hof-primary still applies. A page that
+   is dark without a switch has the script mark each facet that needs it
+   (on-dark.js). Opt a page out with data-hof-theme="light" on <html> or <body>.
    Specificity is held at two classes on purpose: it beats the inline
    token block, and a theme that maps its own dark palette onto the
    --hof-* tokens with a more specific selector still wins. */
 :where(html[data-theme="dark"], html.dark, html[data-brx-theme="dark"], body.dark, body.dark-mode, [data-hof-theme="dark"])
-    :is(.hof-facet, .hof-results, .hof-active-filters):not([data-hof-theme="light"] *) {
+    :is(.hof-facet, .hof-results, .hof-active-filters):not([data-hof-theme="light"] *),
+:is(.hof-facet, .hof-active-filters)[data-hof-on-dark] {
     --hof-surface:  #1E1D24;
     --hof-bg:       #16151B;
     --hof-border:   #34323D;
@@ -2343,9 +2448,15 @@
     color-scheme: dark;
 }
 
+/* While on-dark.js measures which colors a facet would have without its mark. */
+[data-hof-still],
+[data-hof-still] * {
+    transition: none !important;
+}
+
 /* The dropdown chevron is an SVG with a fixed stroke; a dark surface needs
    the lighter one to keep 3:1 against it. Same switches as above. */
-:where(html[data-theme="dark"], html.dark, html[data-brx-theme="dark"], body.dark, body.dark-mode, [data-hof-theme="dark"])
+:where(html[data-theme="dark"], html.dark, html[data-brx-theme="dark"], body.dark, body.dark-mode, [data-hof-theme="dark"], [data-hof-on-dark])
     .hof-facet-select:not([data-hof-theme="light"] *) {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23A9A7B0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 }
@@ -2362,4 +2473,10 @@
 .hof-active-filters[hidden],
 .hof-active-filters [hidden] {
     display: none !important;
+}
+
+/* The block around page numbers that aren't there: its colors and spacing
+   would still show. */
+.wp-block-hof-facet:has(> .hof-facet[hidden]) {
+    display: none;
 }

@@ -7,6 +7,7 @@
 // full page reload.
 
 import { refresh } from './refresh.js';
+import { canUpdateInPlace, changedList } from './results.js';
 
 export function initPagination({ signal } = {}) {
     const opts = signal ? { signal } : undefined;
@@ -23,18 +24,13 @@ function onClick(e) {
     if (!link) return;
 
     const href = link.getAttribute('href');
-    if (!href) return;
+    if (!href || !canUpdateInPlace()) return;
 
     e.preventDefault();
     window.history.pushState({}, '', href);
     refresh(href).then(() => {
-        // After the new page renders, scroll the results region into view
-        // so a paginated jump doesn't leave the user staring at the same
-        // facet pane. Use the existing .hof-results region if present;
-        // otherwise scroll to the new pagination nav itself.
-        const target = document.querySelector('.hof-results') || link.closest('[data-hof-display="pagination"]');
-        if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
+        // After the new page renders, scroll the list into view so a paginated
+        // jump doesn't leave the user staring at the same facet pane.
+        changedList()?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
 }

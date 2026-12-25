@@ -21,7 +21,9 @@ use HookedOnFacets\Contracts\Bootable;
 use HookedOnFacets\Design\DesignTokens;
 use HookedOnFacets\Filter\Resolver;
 use HookedOnFacets\Indexer;
+use HookedOnFacets\QueryHook;
 use HookedOnFacets\Routing\FilterState;
+use HookedOnFacets\Routing\PageNumber;
 use HookedOnFacets\Routing\PrettySurface;
 use HookedOnFacets\Routing\PrettyUrls;
 
@@ -35,6 +37,8 @@ final class AssetLoader implements Bootable {
 
     public function register_hooks(): void {
         add_action( 'wp_enqueue_scripts',  [ $this, 'enqueue' ] );
+        // After every list on the page, and before WordPress prints the script.
+        add_action( 'wp_footer',           [ $this, 'say_which_lists_follow' ], 19 );
         add_filter( 'script_loader_tag',   [ $this, 'script_as_module' ], 10, 3 );
         // Priority 20 — must run AFTER wp_print_styles (default 8) so the
         // inline <style> block follows the bundled stylesheet in source
@@ -54,8 +58,12 @@ final class AssetLoader implements Bootable {
             'window.hofPublic = %s;',
             wp_json_encode( [
                 'restUrl'    => esc_url_raw( rest_url( 'hof/v1/' ) ),
-                'nonce'      => wp_create_nonce( 'wp_rest' ),
+                // Visitors need none, and a cached page would hand them one that
+                // has expired: every request with it is refused.
+                'nonce'      => is_user_logged_in() ? wp_create_nonce( 'wp_rest' ) : '',
                 'state'      => Resolver::parse_request_filters(),
+                // The word in /page/2/, which a translation can change.
+                'pageBase'   => PageNumber::word(),
                 'prettyUrls' => $this->pretty_urls_config(),
             ] )
         );
@@ -117,6 +125,20 @@ final class AssetLoader implements Bootable {
                 $css_enqueue( $css );
             }
         }
+    }
+
+    /**
+     * Tell the script whether it can change the lists without loading the page.
+     * Where there are none, on a product or in the cart, tell it where the shop is.
+     */
+    public function say_which_lists_follow(): void {
+        $says = sprintf( 'window.hofPublic.onlyBlocks = %s;', QueryHook::only_blocks_follow() ? 'true' : 'false' );
+        if ( QueryHook::leads_to_shop() ) {
+            // Without permalinks, WooCommerce sends the shop's page to the archive and loses the filter.
+            $shop  = get_post_type_archive_link( 'product' ) ?: wc_get_page_permalink( 'shop', '' );
+            $says .= sprintf( 'window.hofPublic.shop = %s;', wp_json_encode( (string) $shop ) );
+        }
+        wp_add_inline_script( 'hof-public-main', $says, 'before' );
     }
 
     /**
@@ -264,7 +286,7 @@ final class AssetLoader implements Bootable {
         }
         printf(
             '<style id="hof-custom-css">%s</style>',
-            $css // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- DesignTokens::sanitize_css() strips '<' and unsafe declarations.
+            $css // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- DesignTokens::sanitize_css() leaves no '<' that starts a tag, and no unsafe declarations.
         );
     }
 

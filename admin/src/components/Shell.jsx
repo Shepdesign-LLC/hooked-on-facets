@@ -1,24 +1,21 @@
+import { useEffect, useRef } from 'react';
+import { indexStatus } from '../lib/indexStatus.js';
 import { SECTION_ORDER } from '../lib/views.js';
 import IndexStatusPill from './IndexStatusPill.jsx';
 
-// Brand mark: three isometric planes with a coral spark. Colors come from
-// tokens so the mark follows the palette.
+// Brand mark: three isometric planes, lit from above, with a coral spark.
+// It uses the fixed brand colors, never --hof-primary: a site that saves its
+// own primary color must not recolor the logo (BRAND.md). The paths match
+// MenuRegistrar::MARK_PLANES, so the header and WordPress's menu show one logo.
 function Mark() {
     return (
-        <svg className="hof-mark" viewBox="0 0 24 24" role="img" aria-label="hooked on facets">
-            <path d="M12 2 21 7.2v9.6L12 22 3 16.8V7.2z" fill="var(--hof-primary)" />
-            <path d="M12 2v10l9-4.8z" fill="var(--hof-primary-deep)" />
-            <path d="M12 12v10l9-5.2V7.2z" fill="var(--hof-primary-light)" />
-            <circle cx="12" cy="3" r="2.6" fill="var(--hof-danger)" />
+        <svg className="hof-mark" viewBox="0 0 20 20" role="img" aria-label="hooked on facets">
+            <path d="M10 3.4L17 7.44L10 11.48L3 7.44Z" fill="var(--hof-color-purple-400)" />
+            <path d="M3 7.44L10 11.48L10 19.57L3 15.52Z" fill="var(--hof-color-hook-purple)" />
+            <path d="M17 7.44L17 15.52L10 19.57L10 11.48Z" fill="var(--hof-color-purple-700)" />
+            <circle cx="10" cy="2.6" r="2.1" fill="var(--hof-color-facet-coral)" />
         </svg>
     );
-}
-
-function indexLine(stats, avgMs) {
-    const bg = stats?.background;
-    if (bg?.running) return `Indexing ${Math.round(bg.percent || 0)}%`;
-    if (!stats) return '';
-    return typeof avgMs === 'number' ? `Index fresh · ${avgMs.toFixed(1)} ms` : 'Index fresh';
 }
 
 /**
@@ -27,24 +24,62 @@ function indexLine(stats, avgMs) {
  * plan and index state. Below 900px the rail becomes a horizontal strip.
  * WordPress's own sidebar and admin bar are left alone.
  */
-export default function Shell({ views, view, onNavigate, version, proActive, stats, avgMs, actions = null, children }) {
+export default function Shell({
+    views, view, onNavigate, version, proActive, stats, statsError = null, avgMs, actions = null, children,
+}) {
     const plan = proActive ? 'Pro' : 'Free';
-    const line = indexLine(stats, avgMs);
+    const index = indexStatus(stats, statsError);
+
+    // A press can remove the button that was pressed: it opens another screen,
+    // or its notice is done. The browser then drops focus on the page body,
+    // where a keyboard user has to start over, so hand it to the screen. React
+    // reports no blur for an element it removes, so `focused` still has it.
+    const main = useRef(null);
+    const focused = useRef(null);
+    useEffect(() => {
+        if (!focused.current || focused.current.isConnected) return;
+        focused.current = null;
+        main.current.focus({ preventScroll: true });
+    });
+
+    // On a phone the rail is a strip that scrolls. It shows the screen you are
+    // on, also after the phone is turned.
+    const rail = useRef(null);
+    useEffect(() => {
+        const reveal = () => {
+            const strip = rail.current.getBoundingClientRect();
+            const item = rail.current.querySelector('[aria-current="page"]')?.getBoundingClientRect();
+            if (item && (item.left < strip.left || item.right > strip.right)) {
+                rail.current.scrollLeft += item.left - strip.left - 16;
+            }
+        };
+        reveal();
+        window.addEventListener('resize', reveal);
+        return () => window.removeEventListener('resize', reveal);
+    }, [view]);
 
     return (
-        <div className="hof">
+        <div
+            className="hof"
+            onFocus={(e) => { focused.current = e.target; }}
+            onBlur={() => { focused.current = null; }}
+        >
             <header className="hof-topbar">
                 <Mark />
                 <span className="hof-wordmark">hooked on facets</span>
                 <div className="hof-topbar-right">
-                    <IndexStatusPill stats={stats} />
+                    <IndexStatusPill
+                        stats={stats}
+                        error={statsError}
+                        onOpen={view === 'indexer' ? null : () => onNavigate('indexer')}
+                    />
                     <span className={`hof-pill ${proActive ? 'hof-pill-pro' : ''}`}>{plan}</span>
                     {actions}
                 </div>
             </header>
 
             <div className="hof-shell">
-                <nav className="hof-rail" aria-label="hooked on facets">
+                <nav ref={rail} className="hof-rail" aria-label="hooked on facets">
                     {SECTION_ORDER.map((section) => {
                         const items = views.filter((v) => v.section === section);
                         if (items.length === 0) return null;
@@ -59,7 +94,7 @@ export default function Shell({ views, view, onNavigate, version, proActive, sta
                                         aria-current={view === id ? 'page' : undefined}
                                         onClick={() => onNavigate(id)}
                                     >
-                                        <Icon size={15} stroke={1.6} aria-hidden="true" />
+                                        <Icon size={15} stroke={1.75} aria-hidden="true" />
                                         {label}
                                     </button>
                                 ))}
@@ -69,11 +104,12 @@ export default function Shell({ views, view, onNavigate, version, proActive, sta
                     <div className="hof-rail-foot">
                         <b>v{version || '0.1.0'}</b>
                         {plan}
-                        {line && <><br />{line}</>}
+                        <br />{index.label}
+                        {index.tone === 'good' && typeof avgMs === 'number' && ` · ${avgMs.toFixed(1)} ms`}
                     </div>
                 </nav>
 
-                <main className="hof-view">{children}</main>
+                <main ref={main} className="hof-view" tabIndex={-1}>{children}</main>
             </div>
         </div>
     );

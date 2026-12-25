@@ -7,8 +7,8 @@
  *   wp hof status                         index stats: rows, objects, by-facet breakdown
  *   wp hof facets                         list configured facets
  *
- * Registered on the `cli_init` hook so the WP_CLI class is guaranteed loaded.
- * Class loads lazily — outside the CLI context this file imposes no cost.
+ * Every public method here is a subcommand, so nothing else may be public.
+ * CommandRegistrar does the registering.
  *
  * @package HookedOnFacets\Cli
  */
@@ -17,24 +17,15 @@ declare(strict_types=1);
 
 namespace HookedOnFacets\Cli;
 
-use HookedOnFacets\Contracts\Bootable;
 use HookedOnFacets\Indexer;
 use HookedOnFacets\Plugin;
 
 defined( 'ABSPATH' ) || exit;
 
-final class Commands implements Bootable {
-
-    public function register_hooks(): void {
-        add_action( 'cli_init', [ $this, 'register' ] );
-    }
-
-    public function register(): void {
-        if ( ! class_exists( \WP_CLI::class ) ) {
-            return;
-        }
-        \WP_CLI::add_command( 'hof', self::class );
-    }
+/**
+ * Rebuild and inspect the Hooked on Facets index.
+ */
+final class Commands {
 
     /**
      * Rebuild the HOF index.
@@ -66,8 +57,17 @@ final class Commands implements Bootable {
             if ( $post_id <= 0 ) {
                 \WP_CLI::error( 'Invalid --post value.' );
             }
+            if ( $object_type === 'post' && ! get_post( $post_id ) ) {
+                \WP_CLI::error( "There is no post {$post_id}." );
+            }
             $indexer->reindex_object( $post_id, $object_type );
-            \WP_CLI::success( "Reindexed {$object_type} {$post_id}." );
+            global $wpdb;
+            $rows = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE object_id = %d', $wpdb->prefix . \HookedOnFacets\Activator::TABLE, $post_id ) );
+            if ( $rows === 0 ) {
+                \WP_CLI::warning( "{$object_type} {$post_id} is not in the index: it is unpublished, hidden, of a type that isn't indexed, or has no value for any facet." );
+                return;
+            }
+            \WP_CLI::success( "Reindexed {$object_type} {$post_id}: {$rows} rows." );
             return;
         }
 
@@ -90,10 +90,18 @@ final class Commands implements Bootable {
             $last_done = $done;
         };
 
-        $count   = $indexer->bulk_reindex_all( $cb );
+        try {
+            $count = $indexer->bulk_reindex_all( $cb );
+        } catch ( \RuntimeException ) {
+            \WP_CLI::error( $indexer->background_state()['error'] );
+        }
         if ( $progress ) $progress->finish();
         $elapsed = round( microtime( true ) - $started, 2 );
 
+        $problem = (string) ( $indexer->background_state()['error'] ?? '' );
+        if ( $problem !== '' ) {
+            \WP_CLI::warning( $problem );
+        }
         \WP_CLI::success( sprintf( 'Reindexed %d objects in %ss.', $count, $elapsed ) );
     }
 
@@ -126,6 +134,10 @@ final class Commands implements Bootable {
             ),
             ARRAY_A
         ) ?: [];
+        $indexer = Plugin::instance()->make( Indexer::class );
+        $problem = $indexer->background_state()['error'];
+        // As the admin says: what the last rebuild didn't finish is still to do.
+        $due     = $indexer->is_stale() || $problem !== '';
 
         $format = (string) ( $assoc_args['format'] ?? 'table' );
         if ( $format === 'json' ) {
@@ -133,12 +145,18 @@ final class Commands implements Bootable {
                 'rows'     => $rows,
                 'objects'  => $objects,
                 'by_facet' => $by_facet,
+                'stale'    => $due,
+                'error'    => $problem,
             ], JSON_PRETTY_PRINT ) );
             return;
         }
 
         \WP_CLI::log( sprintf( 'Index rows:    %s',  number_format_i18n( $rows ) ) );
         \WP_CLI::log( sprintf( 'Distinct IDs:  %s',  number_format_i18n( $objects ) ) );
+        \WP_CLI::log( sprintf( 'Rebuild due:   %s',  $due ? 'yes, run wp hof reindex' : 'no' ) );
+        if ( $problem !== '' ) {
+            \WP_CLI::warning( $problem );
+        }
         \WP_CLI::log( '' );
         \WP_CLI\Utils\format_items( 'table', $by_facet, [ 'name', 'rows_n', 'objects_n' ] );
     }

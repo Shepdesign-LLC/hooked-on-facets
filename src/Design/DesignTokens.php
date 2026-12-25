@@ -37,6 +37,15 @@ final class DesignTokens {
         '--hof-primary', '--hof-on-primary', '--hof-danger',
     ];
 
+    /** The tokens on the Styles screen that hold a color, and the ones that hold a size. */
+    private const COLORS = [
+        '--hof-primary', '--hof-on-primary', '--hof-text', '--hof-muted',
+        '--hof-surface', '--hof-bg', '--hof-border', '--hof-danger',
+    ];
+    private const SIZES = [
+        '--hof-radius-sm', '--hof-radius-md', '--hof-radius-lg', '--hof-radius-pill', '--hof-space',
+    ];
+
     /**
      * The brand set, the target of "Reset to brand". Shared with the admin UI
      * through one JSON file so the two can never drift.
@@ -122,12 +131,19 @@ final class DesignTokens {
 
     /**
      * The saved option, cleaned, or an empty array when nothing was saved.
+     * Values equal to their default are left out: the Styles screen saves every
+     * token it shows, and a default is not an override.
      *
      * @return array{tokens: array<string, string>, custom_css: string, scope: string, facet: string}|array{}
      */
     private static function saved(): array {
         $raw = get_option( self::OPTION, [] );
-        return is_array( $raw ) && $raw !== [] ? self::sanitize( $raw ) : [];
+        if ( ! is_array( $raw ) || $raw === [] ) {
+            return [];
+        }
+        $saved           = self::sanitize( $raw );
+        $saved['tokens'] = array_diff_assoc( $saved['tokens'], self::defaults() );
+        return $saved;
     }
 
     /**
@@ -149,8 +165,11 @@ final class DesignTokens {
         $saved    = self::saved();
         $defaults = self::defaults();
         $tokens   = [];
-        foreach ( array_keys( self::brand() ) as $name ) {
-            $tokens[ $name ] = $saved['tokens'][ $name ] ?? $defaults[ $name ] ?? self::brand()[ $name ];
+        foreach ( self::brand() as $name => $brand ) {
+            // A default that points at another storefront token (danger follows
+            // the accent) means nothing in the admin, so show what it stands for.
+            $default         = str_contains( $defaults[ $name ] ?? 'var(', 'var(' ) ? $brand : $defaults[ $name ];
+            $tokens[ $name ] = $saved['tokens'][ $name ] ?? $default;
         }
 
         return [
@@ -177,6 +196,11 @@ final class DesignTokens {
                 continue;
             }
             $clean = self::sanitize_value( (string) $value );
+            if ( in_array( $name, self::COLORS, true ) ) {
+                $clean = CssValue::color( $clean, $name === '--hof-text' );
+            } elseif ( in_array( $name, self::SIZES, true ) ) {
+                $clean = CssValue::size( $clean );
+            }
             if ( $clean !== '' && count( $tokens ) < 80 ) {
                 $tokens[ $name ] = $clean;
             }
@@ -193,41 +217,65 @@ final class DesignTokens {
     }
 
     /**
+     * Store the styles. Nothing is stored while a value can't be used:
+     * `rejected` names the tokens it is about, and `saved` is false. With
+     * `css_changed` some CSS was removed.
+     *
      * @param array<string, mixed> $raw
+     * @return array<string, mixed>|null Null when the database refused the write.
      */
-    public static function save( array $raw ): array {
-        update_option( self::OPTION, self::sanitize( $raw ), true );
-        return self::get();
+    public static function save( array $raw ): ?array {
+        $clean    = self::sanitize( $raw );
+        $sent     = array_filter( (array) ( $raw['tokens'] ?? [] ), static fn( $v ): bool => is_scalar( $v ) && trim( (string) $v ) !== '' );
+        $rejected = array_keys( array_diff_key( $sent, $clean['tokens'] ) );
+        if ( $rejected !== [] ) {
+            return self::get() + [ 'saved' => false, 'rejected' => $rejected, 'css_changed' => false ];
+        }
+
+        // update_option() also returns false when nothing changed.
+        if ( ! update_option( self::OPTION, $clean, true ) && get_option( self::OPTION ) !== $clean ) {
+            return null;
+        }
+
+        return self::get() + [
+            'saved'       => true,
+            'rejected'    => [],
+            'css_changed' => $clean['custom_css'] !== trim( (string) ( $raw['custom_css'] ?? '' ) ),
+        ];
     }
 
     /**
-     * A token value is a colour, length, number, font list or var() reference.
-     * Anything that could end the declaration or load something is dropped.
+     * A token value is a color, length, number, font list or var() reference,
+     * and comes back as it is, or empty when it can't be used. Anything that
+     * could end the declaration or load something is refused, and so is any
+     * other character these never have: without it the rest would be something
+     * else. What gets pasted along at the ends (spaces, invisible characters, a
+     * semicolon) is not worth refusing.
      */
     public static function sanitize_value( string $value ): string {
-        $value = trim( $value );
-        if ( $value === '' || strlen( $value ) > 200 ) {
+        $value = (string) preg_replace( '/^[\p{Z}\p{C}]+|[\p{Z}\p{C};]+$/u', '', $value );
+        if ( strlen( $value ) > 200 || preg_match( '/url\s*\(|expression\s*\(/i', $value ) ) {
             return '';
         }
-        if ( preg_match( '/[;{}<>\\\\]|url\s*\(|expression\s*\(|javascript:|@import/i', $value ) ) {
-            return '';
-        }
-        return preg_replace( '/[^A-Za-z0-9#%.,()\/\-_ \'"+*]/', '', $value ) ?? '';
+        return preg_match( '/^[\p{L}\p{M}\p{N}#%.,()\/\-_ \'"+*]*$/Du', $value ) ? $value : '';
     }
 
     // ── Custom CSS ───────────────────────────────────────────────────────
 
     /**
-     * Site CSS, made safe to store and print. Removes `<` (so nothing can
-     * close the style tag), comments, `@import`, `expression(`, script-ish
-     * URLs and any `url()` that isn't http(s). A declaration that contains one
-     * is dropped whole, so what remains still means what it said. Escapes are
-     * decoded before checking, so `\75rl(` can't slip past.
+     * Site CSS, made safe to store and print. Leaves no `<` that could open or
+     * close a tag, and removes `@import`, `expression(`, script-ish URLs and
+     * any `url()` that isn't http(s). A declaration that contains one is
+     * dropped whole, so what remains still means what it said. Escapes are
+     * decoded and comments ignored before checking, so neither `\75rl(` nor
+     * a comment in the middle of a word can slip past.
      */
     public static function sanitize_css( string $css ): string {
-        $css = str_replace( [ '<', "\0" ], '', $css );
-        $css = (string) preg_replace( '#/\*.*?\*/#s', '', $css );
-        $css = substr( $css, 0, self::MAX_CSS_BYTES );
+        $css = self::without_tags( str_replace( "\0", '', $css ) );
+        if ( strlen( $css ) > self::MAX_CSS_BYTES ) {
+            // Not in the middle of a letter: that would make all of it unreadable.
+            $css = (string) preg_replace( '/[\xC0-\xFF][\x80-\xBF]*$/D', '', substr( $css, 0, self::MAX_CSS_BYTES ) );
+        }
 
         $out   = '';
         $chunk = '';
@@ -248,6 +296,15 @@ final class DesignTokens {
             if ( $c === '"' || $c === "'" ) {
                 $quote  = $c;
                 $chunk .= $c;
+                continue;
+            }
+            if ( $c === '/' && ( $css[ $i + 1 ] ?? '' ) === '*' ) {
+                $end = strpos( $css, '*/', $i + 2 );
+                if ( $end === false ) {
+                    break; // unclosed: it would swallow whatever is printed next
+                }
+                $chunk .= substr( $css, $i, $end + 2 - $i );
+                $i      = $end + 1;
                 continue;
             }
             if ( $c === '\\' && $i + 1 < $len ) {
@@ -276,7 +333,24 @@ final class DesignTokens {
         }
         $out .= self::is_unsafe( $chunk ) ? '' : $chunk;
 
-        return trim( $out );
+        return trim( self::without_tags( $out ) );
+    }
+
+    /**
+     * Take the tag out of every `<`. HTML only sees a tag in `</`, `<!`, `<?`
+     * and `<` plus a letter, so a media range like (width < 600px) is left as
+     * it is. Repeats, because removing one `<` can pair another with a slash.
+     */
+    private static function without_tags( string $css ): string {
+        do {
+            $css = (string) preg_replace( '#<(?=[/!?])#', '', $css, -1, $removed );
+        } while ( $removed > 0 );
+        return (string) preg_replace( '#<(?=[a-z])#i', '< ', $css );
+    }
+
+    /** CSS without its comments. A `/*` inside a string is not one. */
+    private static function without_comments( string $css ): string {
+        return (string) preg_replace( '#("(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\')|/\*.*?\*/#s', '$1', $css );
     }
 
     /**
@@ -306,6 +380,7 @@ final class DesignTokens {
      * checking. Never used for output.
      */
     private static function normalize( string $chunk ): string {
+        $chunk = (string) preg_replace( '#/\*.*?\*/#s', '', $chunk );
         $chunk = (string) preg_replace_callback(
             '/\\\\([0-9a-fA-F]{1,6})\s?|\\\\(.)/s',
             static function ( array $m ): string {
@@ -481,11 +556,12 @@ final class DesignTokens {
 
     /**
      * The site CSS as the front end prints it: sanitized again on the way out
-     * (the option may have been written by anything) and scoped if asked.
+     * (the option may have been written by anything), without the admin's
+     * comments, and scoped if asked.
      */
     public static function public_css(): string {
         $saved = self::saved();
-        $css   = $saved['custom_css'] ?? '';
+        $css   = trim( self::without_comments( $saved['custom_css'] ?? '' ) );
         if ( $css === '' ) {
             return '';
         }

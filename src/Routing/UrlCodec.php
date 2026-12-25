@@ -16,9 +16,9 @@
  * request — the caller turns that into a hard 404, never a soft-404
  * duplicate page.
  *
- * Slugs travel percent-encoded (rawurlencode on encode, rawurldecode on
- * decode — UTF-8 slugs are double-encoded on the wire), symmetrically in
- * both directions.
+ * A name in another script is written the way people read it (see Slug), and
+ * encoded once like any other address. Version 2.0.0 encoded it twice; decode()
+ * still understands those, and the 301 layer sends them on.
  *
  * Pure by construction: no WP calls, all lookups via the injected mapper.
  *
@@ -28,6 +28,8 @@
 declare(strict_types=1);
 
 namespace HookedOnFacets\Routing;
+
+use HookedOnFacets\Indexer;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -106,7 +108,7 @@ final class UrlCodec {
             sort( $slugs, SORT_STRING );
             foreach ( $slugs as $slug ) {
                 $segments[] = rawurlencode( $name );
-                $segments[] = rawurlencode( $slug );
+                $segments[] = rawurlencode( Slug::readable( $slug ) );
             }
             $path_handled[ $name ] = true;
         }
@@ -167,7 +169,10 @@ final class UrlCodec {
             if ( ! $def || ! $this->is_path_facet( $def ) ) {
                 return null;
             }
-            $value = $this->mapper->value( $name, $slug );
+            $stored = Slug::stored( $slug );
+            $value  = $this->mapper->value( $name, $slug )
+                ?? $this->mapper->value( $name, $stored )
+                ?? $this->mapper->value( $name, Indexer::column_text( $stored ) ); // The index cuts a long slug off.
             if ( $value === null ) {
                 return null;
             }
@@ -190,7 +195,8 @@ final class UrlCodec {
      * base is the escape hatch for that collision.
      */
     public function strip_base_path( string $path ): string {
-        $stripped = preg_replace( '#/' . preg_quote( $this->base, '#' ) . '(/.*)?$#', '/', $path );
+        // A base in another script is encoded, and browsers do that in capitals.
+        $stripped = preg_replace( '#/' . preg_quote( $this->base, '#' ) . '(/.*)?$#i', '/', $path );
         return $stripped ?? $path;
     }
 

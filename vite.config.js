@@ -11,6 +11,11 @@ import { resolve } from 'node:path';
 export default defineConfig({
     plugins: [react()],
 
+    // The plugin sits somewhere below the site's root, and nobody knows where.
+    // With the default ('/') the stylesheet asks for its fonts at the root of
+    // the site and never gets them.
+    base: './',
+
     // Disable Vite's static-copy directory. Its default is `public/`, which
     // collides with our runtime-source directory — without this, every file
     // under public/src/ ships into dist twice (once bundled, once verbatim).

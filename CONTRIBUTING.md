@@ -32,8 +32,6 @@ docker compose up -d
 npm run dev
 ```
 
-Full dev environment details: [Architecture → Dev Environment](https://github.com/Shepdesign/hooked-on-facets/wiki/Architecture#dev-environment).
-
 ## the PR checklist
 
 Before opening a PR:
