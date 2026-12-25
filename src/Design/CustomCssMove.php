@@ -20,6 +20,9 @@ defined( 'ABSPATH' ) || exit;
 
 final class CustomCssMove implements Bootable {
 
+    /** 2.0.0 stored no more than this. */
+    private const MAX_CSS_BYTES = 20000;
+
     public function register_hooks(): void {
         // After WordPress knows the post type that holds Additional CSS, and who is asking.
         add_action( 'init', [ $this, 'move' ], 20 );
@@ -49,13 +52,18 @@ final class CustomCssMove implements Bootable {
             }
         }
 
-        update_option( DesignTokens::OPTION, [ 'tokens' => $stored['tokens'] ?? [] ], true );
+        // Colors may have been saved meanwhile. WordPress remembers what it read, so make it look again.
+        wp_cache_delete( 'alloptions', 'options' );
+        wp_cache_delete( DesignTokens::OPTION, 'options' );
+        $now = (array) get_option( DesignTokens::OPTION, [] );
+        unset( $now['custom_css'], $now['scope'], $now['facet'] );
+        update_option( DesignTokens::OPTION, $now, true );
     }
 
     /**
      * For a visitor, WordPress runs what is stored through its filter for post
-     * text, which turns the > in `.a > .b` into &gt;. This CSS was cleaned when
-     * an administrator saved it, so it goes in as it is.
+     * text, which turns the > in `.a > .b` into &gt;. This CSS has been through
+     * sanitize(), so it goes in as it is.
      */
     private static function store( string $css ): bool {
         $filtered = has_filter( 'content_save_pre', 'wp_filter_post_kses' ) !== false;
@@ -80,8 +88,8 @@ final class CustomCssMove implements Bootable {
      * @param array<string, mixed> $stored
      */
     private static function for_wordpress( array $stored ): string {
-        // No < that starts a tag. 2.0.0 stored none, but anything can write an option.
-        $css   = trim( (string) preg_replace( '#<(?=[a-z/!?])#i', '< ', (string) $stored['custom_css'] ) );
+        // 2.0.0 cleaned it before it stored it, but anything can write an option.
+        $css   = self::sanitize( (string) $stored['custom_css'] );
         $facet = (string) preg_replace( '/[^a-z0-9_-]/', '', strtolower( (string) ( $stored['facet'] ?? '' ) ) );
 
         if ( ( $stored['scope'] ?? '' ) === 'facet' && $facet !== '' ) {
@@ -118,6 +126,134 @@ final class CustomCssMove implements Bootable {
      */
     private static function each_selector( string $css, callable $scope ): string {
         return self::scope_block( trim( self::without_comments( $css ) ), $scope );
+    }
+
+    /**
+     * The CSS as 2.0.0 cleaned it before it printed any. Leaves no `<` that could open or
+     * close a tag, and removes `@import`, `expression(`, script-ish URLs and
+     * any `url()` that isn't http(s). A declaration that contains one is
+     * dropped whole, so what remains still means what it said. Escapes are
+     * decoded and comments ignored before checking, so neither `\75rl(` nor
+     * a comment in the middle of a word can slip past.
+     */
+    private static function sanitize( string $css ): string {
+        $css = self::without_tags( str_replace( "\0", '', $css ) );
+        if ( strlen( $css ) > self::MAX_CSS_BYTES ) {
+            // Not in the middle of a letter: that would make all of it unreadable.
+            $css = (string) preg_replace( '/[\xC0-\xFF][\x80-\xBF]*$/D', '', substr( $css, 0, self::MAX_CSS_BYTES ) );
+        }
+
+        $out   = '';
+        $chunk = '';
+        $quote = '';
+        $paren = 0; // a ';' inside url(data:…;base64,…) doesn't end the declaration
+        $len   = strlen( $css );
+        for ( $i = 0; $i < $len; $i++ ) {
+            $c = $css[ $i ];
+            if ( $quote !== '' ) {
+                $chunk .= $c;
+                if ( $c === '\\' && $i + 1 < $len ) {
+                    $chunk .= $css[ ++$i ];
+                } elseif ( $c === $quote ) {
+                    $quote = '';
+                }
+                continue;
+            }
+            if ( $c === '"' || $c === "'" ) {
+                $quote  = $c;
+                $chunk .= $c;
+                continue;
+            }
+            if ( $c === '/' && ( $css[ $i + 1 ] ?? '' ) === '*' ) {
+                $end = strpos( $css, '*/', $i + 2 );
+                if ( $end === false ) {
+                    break; // unclosed: it would swallow whatever is printed next
+                }
+                $chunk .= substr( $css, $i, $end + 2 - $i );
+                $i      = $end + 1;
+                continue;
+            }
+            if ( $c === '\\' && $i + 1 < $len ) {
+                $chunk .= $c . $css[ ++$i ];
+                continue;
+            }
+            if ( $c === '(' ) {
+                $paren++;
+            } elseif ( $c === ')' ) {
+                $paren = max( 0, $paren - 1 );
+            }
+            if ( $paren === 0 && ( $c === '{' || $c === '}' ) ) {
+                // A block boundary. What came before it is a selector (or an
+                // at-rule prelude) or the last declaration with no semicolon.
+                $out  .= $c === '}' && self::is_unsafe( $chunk ) ? '' : $chunk;
+                $out  .= $c;
+                $chunk = '';
+                continue;
+            }
+            if ( $paren === 0 && $c === ';' ) {
+                $out  .= self::is_unsafe( $chunk ) ? '' : $chunk . ';';
+                $chunk = '';
+                continue;
+            }
+            $chunk .= $c;
+        }
+        $out .= self::is_unsafe( $chunk ) ? '' : $chunk;
+
+        return trim( self::without_tags( $out ) );
+    }
+
+    /**
+     * Take the tag out of every `<`. HTML only sees a tag in `</`, `<!`, `<?`
+     * and `<` plus a letter, so a media range like (width < 600px) is left as
+     * it is. Repeats, because removing one `<` can pair another with a slash.
+     */
+    private static function without_tags( string $css ): string {
+        do {
+            $css = (string) preg_replace( '#<(?=[/!?])#', '', $css, -1, $removed );
+        } while ( $removed > 0 );
+        return (string) preg_replace( '#<(?=[a-z])#i', '< ', $css );
+    }
+
+    /**
+     * Whether one declaration (or an @import) must not be kept.
+     */
+    private static function is_unsafe( string $chunk ): bool {
+        if ( trim( $chunk ) === '' ) {
+            return false;
+        }
+        $n = self::normalize( $chunk );
+
+        if ( preg_match( '/@import|expression\s*\(|javascript:|vbscript:|behavior\s*:|-moz-binding|data:text\/html/', $n ) ) {
+            return true;
+        }
+        if ( preg_match_all( '/url\(\s*([\'"]?)([^)\'"]*)/', $n, $m ) ) {
+            foreach ( $m[2] as $target ) {
+                if ( ! preg_match( '#^https?://#', trim( $target ) ) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Lowercase, comment-free, escape-decoded, whitespace-collapsed text for
+     * checking. Never used for output.
+     */
+    private static function normalize( string $chunk ): string {
+        $chunk = (string) preg_replace( '#/\*.*?\*/#s', '', $chunk );
+        $chunk = (string) preg_replace_callback(
+            '/\\\\([0-9a-fA-F]{1,6})\s?|\\\\(.)/s',
+            static function ( array $m ): string {
+                if ( isset( $m[2] ) && $m[2] !== '' ) {
+                    return $m[2];
+                }
+                $cp = hexdec( $m[1] );
+                return $cp > 0 && $cp < 0x110000 ? mb_chr( (int) $cp, 'UTF-8' ) : '';
+            },
+            $chunk
+        );
+        return strtolower( (string) preg_replace( '/\s+/', ' ', $chunk ) );
     }
 
     /** CSS without its comments. A `/*` inside a string is not one. */

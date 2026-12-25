@@ -38,6 +38,7 @@ final class CustomCssMoveTest extends TestCase {
             $this->options[ $name ] = $value;
             return true;
         } );
+        Functions\when( 'wp_cache_delete' )->justReturn( true );
         Functions\when( 'is_customize_preview' )->justReturn( false );
         Functions\when( 'wp_is_block_theme' )->justReturn( false );
         Functions\when( 'wp_get_custom_css' )->alias( fn() => $this->additional );
@@ -146,12 +147,74 @@ final class CustomCssMoveTest extends TestCase {
         self::assertSame( [ 'off', 'stored', 'on' ], $steps );
     }
 
-    public function test_nothing_in_it_can_open_or_close_a_tag(): void {
-        $this->saved( '.a{color:red}</style><script>' );
+    /** 2.0.0 cleaned the CSS before it stored it, and again before it printed it. Anything can write an option. */
+    #[DataProvider( 'unsafe_css' )]
+    public function test_what_could_load_or_run_something_does_not_move( string $input, string $expected ): void {
+        $this->saved( $input );
 
         ( new CustomCssMove() )->move();
 
-        self::assertSame( self::NOTE . '.a{color:red}< /style>< script>', $this->additional );
+        self::assertSame( self::NOTE . $expected, $this->additional );
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function unsafe_css(): array {
+        return [
+            'less-than'                => [ '.a::after{content:"</style><script>alert(1)</script>"}', '.a::after{content:"/style>< script>alert(1)/script>"}' ],
+            'tag rebuilt by removal'   => [ '.a::after{content:"<<</style><<!--"}', '.a::after{content:"/style>!--"}' ],
+            '@import url'              => [ '@import url("x.css"); .a{color:red}', '.a{color:red}' ],
+            '@import string'           => [ "@import 'x.css';\n.a{color:red}", '.a{color:red}' ],
+            '@import uppercase'        => [ '@IMPORT "x.css"; .a{color:red}', '.a{color:red}' ],
+            'expression'               => [ '.a{width:expression(alert(1));color:red}', '.a{color:red}' ],
+            'expression last decl'     => [ '.a{color:red;width:expression(1)}', '.a{color:red;}' ],
+            'expression with spaces'   => [ '.a{width:EXPRESSION ( 1 );color:red}', '.a{color:red}' ],
+            'javascript url'           => [ '.a{background:url(javascript:alert(1));color:red}', '.a{color:red}' ],
+            'quoted javascript url'    => [ '.a{background:url("javascript:alert(1)");color:red}', '.a{color:red}' ],
+            'relative url'             => [ '.a{background:url(/img.png);color:red}', '.a{color:red}' ],
+            'protocol-relative url'    => [ '.a{background:url(//evil.test/x.png);color:red}', '.a{color:red}' ],
+            'data url'                 => [ '.a{background:url(data:image/png;base64,AAAA);color:red}', '.a{color:red}' ],
+            'ftp url'                  => [ '.a{background:url(ftp://x/y.png);color:red}', '.a{color:red}' ],
+            'one good url, one bad'    => [ '.a{background:url(https://x/y.png),url(/z.png);color:red}', '.a{color:red}' ],
+            'css escape for url'       => [ '.a{background:\75rl(javascript:alert(1));color:red}', '.a{color:red}' ],
+            'padded escape for url'    => [ '.a{background:\000075rl(x.png);color:red}', '.a{color:red}' ],
+            'comment split url'        => [ '.a{background:ur/**/l(javascript:x);color:red}', '.a{color:red}' ],
+            'behavior'                 => [ '.a{behavior:url(x.htc);color:red}', '.a{color:red}' ],
+            '-moz-binding'             => [ '.a{-moz-binding:url(x);color:red}', '.a{color:red}' ],
+            'javascript: elsewhere'    => [ '.a{x:javascript:foo();color:red}', '.a{color:red}' ],
+            'vbscript'                 => [ '.a{x:vbscript:foo;color:red}', '.a{color:red}' ],
+            'null byte in the middle'  => [ ".a{background:ur\0l(javascript:x);color:red}", '.a{color:red}' ],
+            'unsafe inside @media'     => [ '@media (min-width:1px){.a{background:url(/x.png);color:red}}', '@media (min-width:1px){.a{color:red}}' ],
+        ];
+    }
+
+    public function test_no_more_moves_than_2_0_0_stored_and_no_letter_is_cut_in_half(): void {
+        $this->saved( str_repeat( 'x', 19999 ) . 'é{color:red}' );
+
+        ( new CustomCssMove() )->move();
+
+        self::assertSame( self::NOTE . str_repeat( 'x', 19999 ), $this->additional );
+    }
+
+    /** WordPress remembers an option for the whole request, so reading it again alone shows nothing new. */
+    public function test_colors_saved_while_it_moves_are_kept(): void {
+        $this->saved( '.a{color:red}' );
+        $remembered = $this->options;
+        Functions\when( 'get_option' )->alias( function ( $name, $default = false ) use ( &$remembered ) {
+            $remembered ??= $this->options;
+            return $remembered[ $name ] ?? $default;
+        } );
+        Functions\when( 'wp_cache_delete' )->alias( static function () use ( &$remembered ) {
+            $remembered = null;
+            return true;
+        } );
+        Functions\when( 'wp_update_custom_css_post' )->alias( function () {
+            $this->options[ DesignTokens::OPTION ]['tokens'] = [ '--hof-primary' => '#445566' ]; // another request
+            return new \WP_Post();
+        } );
+
+        ( new CustomCssMove() )->move();
+
+        self::assertSame( [ 'tokens' => [ '--hof-primary' => '#445566' ] ], $this->options[ DesignTokens::OPTION ] );
     }
 
     #[DataProvider( 'one_facet' )]
