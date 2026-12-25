@@ -139,7 +139,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
 
         add_action( 'edited_term',     [ $this, 'on_term_edited' ], 10, 3 );
         add_action( 'pre_delete_term', [ $this, 'on_term_deleting' ], 10, 0 );
-        add_action( 'delete_term',     [ $this, 'on_term_deleted' ], 10, 3 );
+        add_action( 'delete_term',     [ $this, 'on_term_deleted' ], 10, 5 );
 
         // WooCommerce writes price and stock after save_post has fired, and an
         // order changes stock without saving the post at all.
@@ -255,7 +255,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
         } elseif ( get_post_status( $object_id ) === 'publish' ) {
             $this->forget_changed_facets();
             if ( $changed ) {
-                $this->forget_numbers_of_pages( $taxonomy, $object_id );
+                $this->forget_numbers_of_pages( $taxonomy, [ $object_id ] );
             }
         }
     }
@@ -265,17 +265,23 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
      * never for what the shop hides. Both are read from WordPress's own tables,
      * so remembered numbers also depend on taxonomies that no facet reads.
      *
-     * @param int $object_id What was filed there. One without a row in the index is
-     *                       in no number. 0 for everything that was.
+     * What has no row in the index, such as most blog posts, is in no number.
+     *
+     * @param array<int|string> $object_ids What is filed differently now.
      */
-    private function forget_numbers_of_pages( string $taxonomy, int $object_id = 0 ): void {
+    private function forget_numbers_of_pages( string $taxonomy, array $object_ids ): void {
         if ( $taxonomy !== 'product_visibility' && ! is_taxonomy_viewable( $taxonomy ) ) {
             return;
         }
         global $wpdb;
         $table = $wpdb->prefix . Activator::TABLE;
-        if ( $object_id === 0 || $wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM %i WHERE object_id = %d LIMIT 1', $table, $object_id ) ) ) {
-            $this->bump_index_version();
+        foreach ( array_chunk( $object_ids, 1000 ) as $ids ) {
+            $in = implode( ', ', array_fill( 0, count( $ids ), '%d' ) );
+            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- the IN () list is generated %d placeholders; every value is prepared.
+            if ( $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM %i WHERE object_id IN ({$in}) LIMIT 1", [ $table, ...$ids ] ) ) ) {
+                $this->bump_index_version();
+                return;
+            }
         }
     }
 
@@ -320,14 +326,16 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
     /**
      * A term is gone. Its rows go too, and what was filed under it may have
      * moved to the default category or up a level.
+     *
+     * @param array<int|string> $object_ids What was filed under it.
      */
-    public function on_term_deleted( int $term_id, int $tt_id, string $taxonomy ): void {
+    public function on_term_deleted( int $term_id, int $tt_id, string $taxonomy, mixed $deleted_term = null, array $object_ids = [] ): void {
         $this->deleting_term = false;
 
         global $wpdb;
         $objects = $this->objects_with_term( $term_id );
         if ( $objects === [] ) {
-            $this->forget_numbers_of_pages( $taxonomy );
+            $this->forget_numbers_of_pages( $taxonomy, $object_ids );
             return;
         }
         $this->insist( static fn() => $wpdb->delete( $wpdb->prefix . Activator::TABLE, [ 'term_id' => $term_id ], [ '%d' ] ) );

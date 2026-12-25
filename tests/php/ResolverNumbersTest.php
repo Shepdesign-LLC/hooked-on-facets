@@ -193,6 +193,7 @@ final class ResolverNumbersTest extends TestCase {
         $counts = ( new Resolver() )->resolve( [ '2024' => [ 'moss' ], 'kind' => [ 'boots' ] ] )['counts'];
 
         self::assertSame( [ 'kind', 2024, 'size', 'price' ], array_keys( $counts ) );
+        $this->forget(); // Or it is asked for what the first one has remembered.
         self::assertSame( $counts, ( new Resolver( null, 0 ) )->resolve( [ '2024' => [ 'moss' ], 'kind' => [ 'boots' ] ] )['counts'] );
         self::assertNotSame( [], $counts['2024']['buckets'] );
     }
@@ -441,9 +442,29 @@ final class ResolverNumbersTest extends TestCase {
         $before  = $this->options[ Resolver::VERSION_OPTION ];
         $indexer = new Indexer();
         $indexer->on_term_deleting();
-        $indexer->on_term_deleted( 50, 50, 'product_brand' );
+        $indexer->on_term_deleted( 50, 50, 'product_brand', null, [ 900, '7' ] );
 
         self::assertNotSame( $before, $this->options[ Resolver::VERSION_OPTION ] );
+    }
+
+    /**
+     * An editor who tidies up the tags of the blog is no reason to count the shop again.
+     *
+     * @param array<int|string> $had
+     */
+    #[DataProvider( 'terms_without_products' )]
+    public function test_but_not_deleting_one_that_no_product_had( array $had ): void {
+        $before  = $this->options[ Resolver::VERSION_OPTION ];
+        $indexer = new Indexer();
+        $indexer->on_term_deleting();
+        $indexer->on_term_deleted( 60, 60, 'product_brand', null, $had );
+
+        self::assertSame( $before, $this->options[ Resolver::VERSION_OPTION ] );
+    }
+
+    /** @return array<string, array{0: array<int|string>}> */
+    public static function terms_without_products(): array {
+        return [ 'an unused one' => [ [] ], 'one of blog posts' => [ [ '900', '901' ] ], 'one of thousands' => [ range( 1000, 6000 ) ] ];
     }
 
     /** Or every blog post with a tag would throw away the numbers of the shop. */
