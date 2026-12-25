@@ -29,15 +29,15 @@ overview; the authoritative engineering decisions live in [plan.md](https://gith
 The resolver builds an **`INTERSECT` chain** of per-facet `SELECT`s
 (MySQL 8.0.31+). Three things make the 7× speedup work:
 
-1. **A trailing `object_id` column** on both indexes, so each leg scan is covering
+1. **A trailing `object_id` column** on `facet_lookup` and `facet_numeric_range`, so each leg scan is covering
    (index-only, no heap fetch).
 2. **A `USE INDEX (facet_numeric_range)` hint** on range legs, so `BETWEEN`
    predicates don't fall back to a post-filtered heap fetch.
 3. **`INTERSECT`** instead of `UNION ALL` + `GROUP BY HAVING COUNT(DISTINCT)` —
    native set semantics instead of materialize-then-aggregate.
 
-A version-invalidated result-set cache (keyed by index version, filter state and
-page) collapses repeat hits to sub-millisecond; the Indexer bumps the version on every
+With a persistent object cache, a version-invalidated result-set cache (keyed by index
+version, filter state and page) collapses repeat hits to sub-millisecond; the Indexer bumps the version on every
 write for O(1) invalidation. What a failed query answered is never kept.
 
 ## Counting the options
@@ -48,13 +48,18 @@ counts what is left without its own filter. `Resolver::count_facets()` keeps tha
 1. **One query for all facets.** With several filters, each leg is scanned once and the
    query notes for each object which filter it doesn't meet, if it is just one. With a
    single filter, a second query counts its own options in the whole store.
-2. **Two ways to count.** Up to 20,000 objects, it goes through the objects and looks up
-   what each has. Above that, it goes through the values and looks up each object in the
-   selection. Both take equally long at that size.
+2. **Two ways to count.** If one of the filters alone, or the category or search of the
+   page, matches fewer than 20,000 rows, it goes through the objects that are left and
+   looks up what each has. Otherwise it goes through the values and looks up each object in
+   the selection. A small query for each of them finds that out.
 3. **Indexes hold everything a count reads.** Only the names of the options are not in
    there, and each is looked up once.
-4. **Slow numbers are remembered.** What took longer than 20 ms is kept in up to 64
-   transients until the index changes, so it also works without a persistent object cache.
+4. **Slow numbers are remembered.** What took longer than 20 ms is kept in transients for
+   up to a day, or until the index changes, so it also works without a persistent object
+   cache. There are 256 places for filters, 256 for pages without one, and 32 for price
+   ranges and searches a visitor typed, so that made-up ones can't push out the filters
+   many shoppers use. Another filter can take a place after a minute. Lists of more than
+   256 KB and the results of a WordPress search are never kept there.
 
 One facet takes up to 200 values, whether they come from `?hof[...]`, from a pretty URL or
 from the REST route.
@@ -63,7 +68,9 @@ from the REST route.
 
 100,000 products, 600,000 index rows, six facets, no persistent object cache. MySQL 8.0
 in Docker with its default settings on a Mac (Apple M2 Max), with the database files in
-memory, so a web host can take longer. Milliseconds, median / 95th percentile of 20 calls:
+memory, so a web host can take longer. Milliseconds, median / 95th percentile of 20 calls.
+This is the plugin's own share: WordPress, the theme and the list of products come on top.
+MariaDB has not been measured.
 
 | Filter | Products | Finding them | First page | Pages after that |
 |---|---:|---:|---:|---:|
@@ -78,7 +85,9 @@ remains is the size of the selection: "in stock" looks up 96,970 products once f
 facet, and handing over as many IDs to PHP takes most of the 52 ms.
 
 A full reindex takes 23 s into an empty index and 49 to 63 s over a full one.
-`bin/benchmark.sh` measures all of this on your own store.
+With a copy of the repository and WP-CLI, `bin/benchmark.sh` measures the filters on your own
+store, and with `INCLUDE_REINDEX=1` also a rebuild. Use a staging copy, because it keeps the
+database busy.
 
 ## Code layout
 

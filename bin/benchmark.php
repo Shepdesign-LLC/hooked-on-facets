@@ -7,7 +7,8 @@
  *   2. Optional: full reindex time (60 s gate)
  *   3. Four filters, from none to a value nearly every product has. For each:
  *      finding the products, the numbers next to the options, and both, which
- *      is what a shopper waits for (50 ms gate at the 95th percentile)
+ *      is the plugin's share of what a shopper waits for (50 ms gate at the
+ *      95th percentile)
  *   4. The same on the pages after the first one, when slow numbers are remembered
  *   5. Queries per call (no-N+1 gate: they grow with the filters, never with the products)
  *   6. EXPLAIN ANALYZE of the slowest query
@@ -251,9 +252,9 @@ function hof_benchmark_time( string $title, array $cases, int $iterations, int $
 }
 
 /**
- * One query finds the products. The numbers take one for all facets without a
- * filter of their own and one for each that has one, and at most one more per
- * filter to see how much it leaves.
+ * One query finds the products. The numbers take one for all facets, and a
+ * second one while a single filter is on, which counts its own options in the
+ * whole store. At most one small one per filter sees how much it leaves.
  *
  * @param array<string, array<string, mixed>> $cases
  */

@@ -134,7 +134,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
     public function register_hooks(): void {
         add_action( 'save_post',        [ $this, 'on_post_save' ], 20, 3 );
         add_action( 'deleted_post',     [ $this, 'on_post_delete' ], 10, 1 );
-        add_action( 'set_object_terms', [ $this, 'on_object_terms_changed' ], 10, 4 );
+        add_action( 'set_object_terms', [ $this, 'on_object_terms_changed' ], 10, 6 );
         add_action( 'deleted_term_relationships', [ $this, 'on_object_terms_removed' ], 10, 3 );
 
         add_action( 'edited_term',     [ $this, 'on_term_edited' ], 10, 3 );
@@ -224,15 +224,27 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
     }
 
     /**
+     * WordPress says this for every save and import, also when the terms are the
+     * ones that were there before.
+     *
      * @param int[]  $terms
      * @param int[]  $tt_ids
+     * @param int[]  $old_tt_ids Empty when terms were added to the ones that were there.
      */
-    public function on_object_terms_changed( int $object_id, array $terms, array $tt_ids, string $taxonomy ): void {
-        $this->on_object_terms_removed( $object_id, $tt_ids, $taxonomy );
+    public function on_object_terms_changed( int $object_id, array $terms, array $tt_ids, string $taxonomy, bool $append = true, array $old_tt_ids = [] ): void {
+        $now    = array_map( 'intval', $tt_ids );
+        $before = array_map( 'intval', $old_tt_ids );
+        $same   = ! $append && array_diff( $now, $before ) === [] && array_diff( $before, $now ) === [];
+        $this->follow_terms( $object_id, $taxonomy, ! $same );
     }
 
     /** @param int[] $tt_ids */
     public function on_object_terms_removed( int $object_id, array $tt_ids, string $taxonomy ): void {
+        $this->follow_terms( $object_id, $taxonomy, true );
+    }
+
+    /** @param bool $changed Whether the object is filed differently now. Its rows are written again in any case. */
+    private function follow_terms( int $object_id, string $taxonomy, bool $changed ): void {
         // Deleting a term takes it off every object one by one. on_term_deleted()
         // handles them together.
         if ( $this->deleting_term ) {
@@ -242,6 +254,28 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
             $this->reindex_object( $object_id );
         } elseif ( get_post_status( $object_id ) === 'publish' ) {
             $this->forget_changed_facets();
+            if ( $changed ) {
+                $this->forget_numbers_of_pages( $taxonomy, $object_id );
+            }
+        }
+    }
+
+    /**
+     * On the page of a term, options are counted for what is filed there, and
+     * never for what the shop hides. Both are read from WordPress's own tables,
+     * so remembered numbers also depend on taxonomies that no facet reads.
+     *
+     * @param int $object_id What was filed there. One without a row in the index is
+     *                       in no number. 0 for everything that was.
+     */
+    private function forget_numbers_of_pages( string $taxonomy, int $object_id = 0 ): void {
+        if ( $taxonomy !== 'product_visibility' && ! is_taxonomy_viewable( $taxonomy ) ) {
+            return;
+        }
+        global $wpdb;
+        $table = $wpdb->prefix . Activator::TABLE;
+        if ( $object_id === 0 || $wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM %i WHERE object_id = %d LIMIT 1', $table, $object_id ) ) ) {
+            $this->bump_index_version();
         }
     }
 
@@ -293,6 +327,7 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
         global $wpdb;
         $objects = $this->objects_with_term( $term_id );
         if ( $objects === [] ) {
+            $this->forget_numbers_of_pages( $taxonomy );
             return;
         }
         $this->insist( static fn() => $wpdb->delete( $wpdb->prefix . Activator::TABLE, [ 'term_id' => $term_id ], [ '%d' ] ) );
@@ -1168,11 +1203,14 @@ final class Indexer implements Bootable, \HookedOnFacets\Contracts\IndexJobs {
      *
      * Others count on during a rebuild, so this looks past the number this
      * request remembers. One that came back would bring its old results along.
+     * Two saves inside of transactions can't see each other's number, so it is
+     * the time in microseconds, and one more only if that is not enough. The
+     * resolver also reads from it how long ago the last change was.
      */
     public function bump_index_version(): void {
         wp_cache_delete( \HookedOnFacets\Filter\Resolver::VERSION_OPTION, 'options' );
         $current = (int) get_option( \HookedOnFacets\Filter\Resolver::VERSION_OPTION, 0 );
-        update_option( \HookedOnFacets\Filter\Resolver::VERSION_OPTION, $current + 1, false );
+        update_option( \HookedOnFacets\Filter\Resolver::VERSION_OPTION, max( $current + 1, (int) ( microtime( true ) * 1000000 ) ), false );
     }
 
     // ── Internals ───────────────────────────────────────────────────────────

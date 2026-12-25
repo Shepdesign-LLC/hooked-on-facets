@@ -114,7 +114,7 @@ final class SlugMapper implements SlugMapperInterface {
         // what a failed query leaves is only good for this one request.
         if ( function_exists( 'wp_cache_set' ) && ! Resolver::last_query_failed() ) {
             $ttl = (int) apply_filters( 'hof_slugmap_cache_ttl', 3600 );
-            wp_cache_set( $key, $map ?? self::OVER_CAP, self::CACHE_GROUP, $ttl );
+            wp_cache_set( $key, $map ?? self::OVER_CAP, self::CACHE_GROUP, Resolver::seconds_to_keep( $ttl ) );
         }
 
         return $this->memo[ $facet_name ] = $map;

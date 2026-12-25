@@ -88,9 +88,18 @@ function hof_uninstall_cleanup_current_site(): void {
 
     // Drop any short-lived caches we own.
     delete_transient( 'hof_facet_counts' );
-    for ( $hof_place = 0; $hof_place < 32; $hof_place++ ) {
-        delete_transient( "hof_numbers_{$hof_place}" );
-        delete_transient( "hof_numbers_all_{$hof_place}" );
+    $wpdb->query( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- there are hundreds.
+        'DELETE FROM %i WHERE option_name LIKE %s OR option_name LIKE %s',
+        $wpdb->options,
+        $wpdb->esc_like( '_transient_hof_numbers_' ) . '%',
+        $wpdb->esc_like( '_transient_timeout_hof_numbers_' ) . '%'
+    ) );
+    if ( wp_using_ext_object_cache() ) {
+        for ( $hof_place = 0; $hof_place < 256; $hof_place++ ) {
+            delete_transient( "hof_numbers_{$hof_place}" );
+            delete_transient( "hof_numbers_all_{$hof_place}" );
+            delete_transient( "hof_numbers_typed_{$hof_place}" );
+        }
     }
 
     // Clear any pending background-reindex chunks under both schedulers. They

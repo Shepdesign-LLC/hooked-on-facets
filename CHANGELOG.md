@@ -72,8 +72,9 @@ shoppers saw numbers.
 - One long name in Cyrillic, Chinese or another script no longer drops up to 500
   entries from the index.
 - Fields that store several values one by one keep all of them.
-- On a database that is too old for two filters at once (before MySQL 8.0.31 or
-  MariaDB 10.3), the admin says so. Shoppers just saw "no products".
+- On a database that is too old (before MySQL 8.0.31 or MariaDB 10.3), the admin says
+  so. Shoppers just saw "no products" with two filters at once. Before MySQL 8.0 and
+  MariaDB 10.2 the filters now have no options at all.
 - "Append filters to the page title" does what it says, with names instead of
   slugs.
 - The name of a parent category sits next to its checkbox, not in the middle of
@@ -277,10 +278,11 @@ shoppers saw numbers.
 
 - **The numbers next to the options come faster on large stores.** With 100,000
   products, "in stock" takes 386 ms instead of 1,768, five filters together 216
-  instead of 447, and one brand 64 instead of 194. The numbers are then
-  remembered until a product changes, also without a persistent object cache. The
-  index table gets one new index for this, once, on the first page after the
-  update. The docs say how long filters really take.
+  instead of 447, and one brand 64 instead of 194 (typical values with six facets,
+  the plugin's own share of a page). The numbers of filters used lately are then
+  kept for up to a day, or until a product changes, also without a persistent object
+  cache. The index table gets one new index for this, once, on the first page after
+  the update, while other visitors carry on. The docs say how long filters really take.
 - The docs say which sources the editor lists, how to use a field that is not in
   the list, and what each WP-CLI command does. Links between the pages work in the
   wiki.

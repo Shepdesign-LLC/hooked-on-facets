@@ -109,8 +109,9 @@ final class Activator {
 
     /**
      * Tell the owner when the database can't combine filters. WordPress runs on
-     * databases older than INTERSECT, and there one filter works while two
-     * together quietly find nothing.
+     * databases older than INTERSECT, and there two filters together quietly find
+     * nothing. Before MySQL 8.0 and MariaDB 10.2 there is no WITH either, which
+     * the numbers need, and then no filter has any options.
      */
     public static function database_notice(): void {
         $screen = get_current_screen();
@@ -126,7 +127,7 @@ final class Activator {
             '<div class="notice notice-error"><p>%s</p></div>',
             esc_html( sprintf(
                 /* translators: %s: database version */
-                __( 'Hooked on Facets needs MySQL 8.0.31 or MariaDB 10.3, or newer, to combine filters, and your site runs %s. One filter works, but two together show no products. Ask your host to update the database.', 'hooked-on-facets' ),
+                __( 'Hooked on Facets needs MySQL 8.0.31 or MariaDB 10.3, or newer, and your site runs %s. There, filters can be without options, and two together show no products. Ask your host to update the database.', 'hooked-on-facets' ),
                 $wpdb->db_server_info()
             ) )
         );
@@ -139,6 +140,39 @@ final class Activator {
         $works = $wpdb->get_var( 'SELECT 1 INTERSECT SELECT 1' ) !== null;
         $wpdb->suppress_errors( $quiet );
         return $works;
+    }
+
+    /**
+     * Bring the table up to date after an update that didn't activate the plugin
+     * again, which is nearly every one.
+     *
+     * Adding an index to a large table takes a while, and shoppers keep coming.
+     * One request does it, and the others go on without: no query asks for the new
+     * index by name. Only where there is no table yet do they wait for it.
+     */
+    public static function upgrade(): void {
+        $installed = (string) get_option( self::DB_VERSION_OPTION, '' );
+        if ( $installed === self::DB_VERSION ) {
+            return;
+        }
+
+        global $wpdb;
+        // Other sites may use the same database server, and a name may have 64 characters.
+        $name    = $wpdb->prepare( 'MD5( CONCAT( DATABASE(), %s ) )', "{$wpdb->prefix}hof_index upgrade" );
+        $seconds = $installed === '' ? 10 : 0;
+        $quiet   = $wpdb->suppress_errors();
+        $locked  = $wpdb->get_var( "SELECT GET_LOCK( {$name}, {$seconds} )" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- prepared above.
+        $wpdb->suppress_errors( $quiet );
+        if ( $locked === '0' ) {
+            return;
+        }
+
+        // Without an answer the database knows no such locks, and it goes ahead.
+        self::install_index_table();
+        update_option( self::DB_VERSION_OPTION, self::DB_VERSION, true );
+        if ( $locked === '1' ) {
+            $wpdb->get_var( "SELECT RELEASE_LOCK( {$name} )" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- prepared above.
+        }
     }
 
     /**

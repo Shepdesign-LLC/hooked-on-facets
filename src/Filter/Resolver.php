@@ -49,17 +49,28 @@ final class Resolver implements IdResolver {
     public const MATCH_ALL_DISPLAYS = [ 'checkbox', 'swatch', 'swiper', 'matrix' ];
 
     /**
-     * From this many objects on, a selection is broad, and counting goes through
-     * the values instead of the objects. Both take about as long here.
+     * When each of the filters alone matches at least this many rows, the
+     * selection counts as broad, and counting goes through the values instead of
+     * the objects. Both take about as long here.
      */
     public const BROAD = 20000;
 
     /** Numbers that took longer than this many milliseconds are remembered. */
     public const SLOW_MS = 20.0;
 
-    /** Transients that remember them, by what they start with, and how many there are of each kind. */
-    public const REMEMBERED = 'hof_numbers_';
-    public const PLACES     = 32;
+    /**
+     * Transients that remember them, by what they start with, how many there are
+     * of each kind, how many bytes one may have, and for how many seconds it is
+     * not given to another filter.
+     */
+    public const REMEMBERED   = 'hof_numbers_';
+    public const PLACES       = 256;
+    public const TYPED_PLACES = 32;
+    public const MOST_BYTES   = 256 * 1024;
+    public const HOLD         = 60;
+
+    /** Visitors type there, and don't pick from a list. */
+    private const TYPED_DISPLAYS = [ 'range', 'date_range', 'search' ];
 
     /** @var array<string, bool> Legs that match only a few objects, by their SQL and its values. */
     private array $narrow = [];
@@ -499,7 +510,8 @@ final class Resolver implements IdResolver {
                 continue;
             }
 
-            foreach ( $this->build_facet_legs( $facet_name, $value, $defs[ $facet_name ] ) as $clause ) {
+            // PHP makes a number of a name like '2024' when it is the key of an array.
+            foreach ( $this->build_facet_legs( (string) $facet_name, $value, $defs[ $facet_name ] ) as $clause ) {
                 $index   = $clause['index'] ?? 'facet_lookup';
                 // DISTINCT where a leg usually emits an object more than once:
                 // several values of one taxonomy. INTERSECT dedupes across legs,
@@ -701,9 +713,9 @@ final class Resolver implements IdResolver {
             }
             $own               = isset( $filter_state[ $name ] ) ? (string) $name : '';
             $partial[ $name ]  = $own;
-            $groups[ $own ][]  = $name;
+            $groups[ $own ][]  = (string) $name;
             if ( $own !== '' && self::matches_all( $facet, $filter_state[ $name ] ) ) {
-                $groups[''][] = $name;
+                $groups[''][] = (string) $name;
             }
         }
         if ( count( $filter_state ) > 1 ) {
@@ -791,12 +803,16 @@ final class Resolver implements IdResolver {
      *
      * A selection that covers much of a large store takes long to count, and so
      * does the whole store, which every single filter needs for its own options.
-     * Those answers are kept in the database until the index changes, so they
-     * outlast the page also where there is no persistent object cache.
+     * Those answers are kept in the database for up to a day, or until the index
+     * changes, so they outlast the page also where there is no persistent object
+     * cache.
      *
-     * Anybody can make up any number of price ranges, so there is a fixed number
-     * of places, and a new answer takes the place of an old one. The whole store
-     * has places of its own.
+     * There is a fixed number of places, and a new answer takes the place of an old
+     * one. Anybody can make up any number of price ranges and searches, and each
+     * would be another write to the database. So nothing is replaced within its
+     * first minute while it is still right, and what was typed has a few places of
+     * its own, where it can't push out the filters that many shoppers use. The
+     * whole store has its own, too.
      *
      * @param array<string, list<string>> $groups Names of facets.
      * @param array<string, mixed>        $state
@@ -812,9 +828,14 @@ final class Resolver implements IdResolver {
 
         // A facet can turn from a list into a range without a change to the index.
         $key   = $this->cache_key( 'numbers', $state, $within, $without, $this->configured_facets_by_name() );
-        $place = self::REMEMBERED . ( $state === [] ? 'all_' : '' ) . crc32( (string) preg_replace( '/:v\d+:/', ':', $key ) ) % self::PLACES;
+        $typed = $this->is_typed( $state );
+        $kind  = $state === [] ? 'all_' : ( $typed ? 'typed_' : '' );
+        $place = self::REMEMBERED . $kind . abs( crc32( (string) preg_replace( '/:v\d+:/', ':', $key ) ) ) % ( $typed ? self::TYPED_PLACES : self::PLACES );
         $kept  = get_transient( $place );
-        $known = is_array( $kept ) && ( $kept['key'] ?? '' ) === $key ? $kept['numbers'] : [];
+        $kept  = is_array( $kept ) ? $kept + [ 'key' => ':', 'numbers' => [], 'since' => 0, 'until' => 0 ] : null;
+        $known = $kept !== null && $kept['key'] === $key ? $kept['numbers'] : [];
+        // Not so once the index has changed: those numbers are of no use any more.
+        $taken = $kept !== null && $kept['key'] !== $key && explode( ':', $kept['key'] )[1] === explode( ':', $key )[1] && time() - $kept['since'] < self::HOLD;
         $new   = [];
         foreach ( $groups as $own => $names ) {
             $new[ $own ] = array_values( array_diff( $names, array_keys( $known[ $own ] ?? [] ) ) );
@@ -825,18 +846,64 @@ final class Resolver implements IdResolver {
             foreach ( $this->count_facets( $new, $state, $within, $without, null ) as $own => $numbers ) {
                 $known[ $own ] = $numbers + ( $known[ $own ] ?? [] );
             }
-            if ( ( microtime( true ) - $started ) * 1000 > $this->slow_ms && $this->failed_queries === $failed ) {
-                set_transient( $place, [ 'key' => $key, 'numbers' => $known ], 86400 ); // With an end, or WordPress would load it on every page.
+            if ( ( microtime( true ) - $started ) * 1000 > $this->slow_ms && $this->failed_queries === $failed && ! $taken ) {
+                $seconds = self::seconds_to_keep();
+                if ( $kept !== null && $kept['key'] === $key ) {
+                    $seconds = max( 1, min( $seconds, $kept['until'] - time() ) ); // The ones that were there get no older than they should.
+                }
+                $keep = [ 'key' => $key, 'numbers' => $known, 'since' => time(), 'until' => time() + $seconds ];
+                // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- only measured. It is what WordPress stores.
+                if ( strlen( serialize( $keep ) ) <= self::MOST_BYTES ) {
+                    set_transient( $place, $keep, $seconds );
+                }
             }
         }
         return $known;
     }
 
-    /** Forget all remembered numbers. */
+    /**
+     * Whether a visitor typed any of it: a price range, a date range or a search.
+     *
+     * @param array<string, mixed> $state
+     */
+    private function is_typed( array $state ): bool {
+        $displays = array_column( array_intersect_key( $this->configured_facets_by_name(), $state ), 'display' );
+        return array_intersect( $displays, self::TYPED_DISPLAYS ) !== [];
+    }
+
+    /**
+     * For how long what the index says now may be kept: a day, or what is asked
+     * for, but in the first minute after a change no longer than that is ago.
+     *
+     * A save can happen inside a transaction. A persistent object cache shows the
+     * new version to others right away, and the database the new rows only when
+     * the save is done. What they count meanwhile is wrong, and this way it is
+     * gone after about as long as the save took. Without such a cache both are in
+     * the database, and others see them at the same moment.
+     *
+     * The version says when it was given, see Indexer::bump_index_version(). A
+     * transient always needs an end, or WordPress would load it on every page.
+     */
+    public static function seconds_to_keep( int $at_most = 86400 ): int {
+        $age = time() - intdiv( (int) get_option( self::VERSION_OPTION, 0 ), 1000000 );
+        return $age < 60 && wp_using_ext_object_cache() ? max( 1, min( $age, $at_most ) ) : $at_most;
+    }
+
+    /** Forget all remembered numbers. They are in the options table, and with a persistent object cache in there. */
     public static function forget_numbers(): void {
-        for ( $place = 0; $place < self::PLACES; $place++ ) {
-            delete_transient( self::REMEMBERED . $place );
-            delete_transient( self::REMEMBERED . 'all_' . $place );
+        global $wpdb;
+        $wpdb->query( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- there are hundreds.
+            'DELETE FROM %i WHERE option_name LIKE %s OR option_name LIKE %s',
+            $wpdb->options,
+            $wpdb->esc_like( '_transient_' . self::REMEMBERED ) . '%',
+            $wpdb->esc_like( '_transient_timeout_' . self::REMEMBERED ) . '%'
+        ) );
+        if ( wp_using_ext_object_cache() ) {
+            for ( $place = 0; $place < self::PLACES; $place++ ) {
+                delete_transient( self::REMEMBERED . $place );
+                delete_transient( self::REMEMBERED . 'all_' . $place );
+                delete_transient( self::REMEMBERED . 'typed_' . $place );
+            }
         }
     }
 
@@ -851,6 +918,9 @@ final class Resolver implements IdResolver {
      * object that has it.
      *
      * An object counts once for a value, even if it has it several times.
+     *
+     * The query begins with SELECT, because plugins that spread the load over
+     * several databases go by the first word, and take WITH for a write.
      *
      * @param array<string, list<string>> $groups See numbers().
      * @param array<string, mixed>        $state
@@ -878,7 +948,7 @@ final class Resolver implements IdResolver {
             ];
         }
 
-        $sql       = 'WITH ';
+        $sql       = 'SELECT n.place, n.facet, n.value, n.cnt, n.lo, n.hi, n.display FROM ( WITH ';
         $params    = [];
         $selection = $several ? self::all_but_one( array_values( $filters ), $page ) : self::intersect( array_merge( $page, ...array_values( $filters ) ) );
         if ( $selection !== null ) {
@@ -902,14 +972,22 @@ final class Resolver implements IdResolver {
             $numbers[ $own ] = array_fill_keys( $lists, [ 'type' => 'values', 'buckets' => [] ] ) + array_fill_keys( $ranges, [ 'type' => 'range', 'min' => null, 'max' => null ] );
         }
         $sql   .= 'numbers AS (' . implode( ' UNION ALL ', array_column( $parts, 'sql' ) ) . ")
-            SELECT n.place, n.facet, n.value, n.cnt, n.lo, n.hi,
-                (SELECT MIN(x.facet_display) FROM {$table} x USE INDEX (facet_lookup) WHERE x.facet_name = n.facet AND x.facet_value = n.value AND x.object_id = n.one) AS display
-            FROM numbers n
-            ORDER BY n.cnt DESC, display ASC";
+            SELECT c.place, c.facet, c.value, c.cnt, c.lo, c.hi,
+                (SELECT MIN(x.facet_display) FROM {$table} x USE INDEX (facet_lookup) WHERE x.facet_name = c.facet AND x.facet_value = c.value AND x.object_id = c.one) AS display
+            FROM numbers c ) AS n
+            ORDER BY n.cnt DESC, n.display ASC";
         $params = array_merge( $params, ...array_column( $parts, 'params' ) );
 
         // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- table name from $wpdb; everything else is built above from numbers and %s/%d/%f/%i placeholders, and its params are passed to prepare().
-        $rows = $wpdb->get_results( $wpdb->prepare( $sql, $params ), ARRAY_A ) ?: [];
+        $sql   = $wpdb->prepare( $sql, $params );
+        $quiet = $wpdb->suppress_errors();
+        $rows  = $wpdb->get_results( $sql, ARRAY_A ) ?: [];
+        $wpdb->suppress_errors( $quiet );
+        if ( self::last_query_failed() ) {
+            // MySQL 8.0 loses a temporary table that is read more than once when the
+            // server allows less than 1 MB for one, and says that it doesn't exist.
+            $rows = $wpdb->get_results( 'SELECT /*+ SET_VAR(tmp_table_size = 16777216) */' . substr( $sql, strlen( 'SELECT' ) ), ARRAY_A ) ?: [];
+        }
         // phpcs:enable
         $this->note_failure();
 
@@ -1084,11 +1162,13 @@ final class Resolver implements IdResolver {
     private function cache_key( string $kind, array $filter_state, ?array ...$lists ): string {
         ksort( $filter_state );
         $version = (int) get_option( self::VERSION_OPTION, 0 );
-        // Shoppers in two countries can pay two prices for one product.
-        $taxes = array_filter( array_map( [ PriceTax::class, 'rates' ], $this->configured_facets_by_name() ) );
+        // Shoppers in two countries can pay two prices for one product. The ends of
+        // a price range are rounded the way the shop shows prices.
+        $taxes    = array_filter( array_map( [ PriceTax::class, 'rates' ], $this->configured_facets_by_name() ) );
+        $decimals = $taxes === [] ? null : wc_get_price_decimals();
         // JSON has no word for INF, and all states with one would share a key.
         // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- only hashed, never read back.
-        return sprintf( '%s:v%d:%s', $kind, $version, md5( serialize( [ $filter_state, $taxes, ...$lists ] ) ) );
+        return sprintf( '%s:v%d:%s', $kind, $version, md5( serialize( [ $filter_state, $taxes, $decimals, ...$lists ] ) ) );
     }
 
     private function cache_get( string $key ): mixed {
@@ -1103,7 +1183,7 @@ final class Resolver implements IdResolver {
             return;
         }
         $ttl = (int) apply_filters( 'hof_resolver_cache_ttl', 300 );
-        wp_cache_set( $key, $value, self::CACHE_GROUP, $ttl );
+        wp_cache_set( $key, $value, self::CACHE_GROUP, self::seconds_to_keep( $ttl ) );
     }
 
     /**

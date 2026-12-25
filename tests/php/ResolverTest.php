@@ -243,6 +243,8 @@ final class ResolverTest extends TestCase {
         $wpdb->shouldReceive( 'get_col' )->andReturn( $col_result );
         $wpdb->shouldReceive( 'get_results' )->andReturn( [] );
         $wpdb->shouldReceive( 'get_row' )->andReturn( null );
+        $wpdb->shouldReceive( 'suppress_errors' )->andReturn( false );
+        $wpdb->dbh = (object) []; // Without a connection every query would have failed.
         $wpdb->shouldReceive( 'esc_like' )->andReturnUsing( static fn( $s ) => (string) $s );
         $GLOBALS['wpdb'] = $wpdb;
     }

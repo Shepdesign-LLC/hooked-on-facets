@@ -186,6 +186,17 @@ final class ResolverNumbersTest extends TestCase {
         }
     }
 
+    /** The admin allows no such name, but code that sets up facets can. PHP makes a number of it. */
+    public function test_a_facet_can_be_named_after_a_year(): void {
+        $this->options[ Indexer::OPTION_FACETS ][1]['name'] = '2024';
+        ( new Indexer() )->reindex_all();
+        $counts = ( new Resolver() )->resolve( [ '2024' => [ 'moss' ], 'kind' => [ 'boots' ] ] )['counts'];
+
+        self::assertSame( [ 'kind', 2024, 'size', 'price' ], array_keys( $counts ) );
+        self::assertSame( $counts, ( new Resolver( null, 0 ) )->resolve( [ '2024' => [ 'moss' ], 'kind' => [ 'boots' ] ] )['counts'] );
+        self::assertNotSame( [], $counts['2024']['buckets'] );
+    }
+
     public function test_a_narrow_filter_goes_product_by_product_and_a_broad_one_value_by_value(): void {
         $asked = fn( int $broad ): string => implode( "\n", $this->counting( static fn() => ( new Resolver( null, $broad ) )->resolve( [ 'color' => [ 'moss' ] ] ) ) );
 
@@ -243,19 +254,241 @@ final class ResolverNumbersTest extends TestCase {
         self::assertSame( [], $this->remembered() );
     }
 
-    public function test_thousands_of_price_ranges_take_a_fixed_number_of_places(): void {
-        $this->slow_database( 0 );
-        $resolver = new Resolver( null, Resolver::BROAD, 0.0 );
+    /** Anybody can type any number of them, and each would be another write to the database. */
+    #[DataProvider( 'typed_filters' )]
+    public function test_made_up_filters_write_little_and_push_nothing_out( callable $type, string $display ): void {
+        $this->options[ Indexer::OPTION_FACETS ][3]['display'] = $display;
+        ( new Resolver( null, Resolver::BROAD, 0.0 ) )->resolve( [ 'color' => [ 'moss' ] ] );
+        $before = $this->remembered();
+        $this->transients_written = [];
         for ( $i = 1; $i <= 200; $i++ ) {
-            $resolver->resolve( [ 'price' => [ 'min' => $i / 10 ] ] );
+            ( new Resolver( null, Resolver::BROAD, 0.0 ) )->resolve( [ 'price' => $type( $i ), 'color' => [ 'moss' ] ] );
+            $this->next_page();
         }
 
-        self::assertLessThanOrEqual( 2 * Resolver::PLACES, count( $this->remembered() ) );
+        self::assertLessThanOrEqual( Resolver::TYPED_PLACES, count( $this->transients_written ), 'Within one minute.' );
+        self::assertSame( [], preg_grep( '/_typed_/', $this->transients_written, PREG_GREP_INVERT ) );
+        self::assertSame( [], array_diff( $before, $this->remembered() ) );
+    }
+
+    /** Page 2 is as quick as for any other filter. */
+    public function test_a_shopper_with_a_price_range_can_turn_the_page(): void {
+        $this->slow_database();
+        ( new Resolver() )->resolve( [ 'price' => [ 'min' => 12.34 ], 'color' => [ 'moss' ] ] );
+        $this->next_page();
+
+        self::assertSame( [], $this->counting( static fn() => ( new Resolver() )->resolve( [ 'price' => [ 'min' => 12.34 ], 'color' => [ 'moss' ] ] ) ) );
+    }
+
+    public function test_a_place_is_given_away_after_a_minute_or_once_the_index_has_changed(): void {
+        $writes = function ( callable $meanwhile ): int {
+            for ( $i = 1; $i <= 2; $i++ ) { // The second round is for others than the first.
+                $this->transients_written = [];
+                for ( $n = 0; $n < 150; $n++ ) {
+                    ( new Resolver( null, Resolver::BROAD, 0.0 ) )->resolve( [ 'price' => [ 'min' => $i + $n / 1000 ], 'color' => [ 'moss' ] ] );
+                    $this->next_page();
+                }
+                if ( $i === 1 ) {
+                    $meanwhile();
+                }
+            }
+            return count( preg_grep( '/_typed_/', $this->transients_written ) );
+        };
+
+        self::assertSame( 0, $writes( static fn() => null ), 'All places were taken moments ago.' );
+        self::assertGreaterThan( 0, $writes( function (): void {
+            foreach ( preg_grep( '/_typed_/', $this->remembered() ) as $name ) {
+                $this->options[ $name ]['since'] -= Resolver::HOLD;
+            }
+        } ) );
+        self::assertGreaterThan( 0, $writes( static fn() => ( new Indexer() )->bump_index_version() ) );
+    }
+
+    /** @return array<string, array{0: callable, 1: string}> */
+    public static function typed_filters(): array {
+        return [
+            'price ranges' => [ static fn( int $i ): array => [ 'min' => $i / 10 ], 'range' ],
+            'searches'     => [ static fn( int $i ): string => (string) $i, 'search' ],
+        ];
+    }
+
+    /** They used to push each other out: of 40 filters visited in turn, most were counted and written again each time. */
+    public function test_filters_visited_in_turn_leave_each_other_in_place(): void {
+        $visit = function (): void {
+            foreach ( [ 'boots', 'packs', 'tents', 'socks' ] as $kind ) {
+                foreach ( [ 'moss', 'rust', 'sand' ] as $color ) {
+                    foreach ( [ [ 's' ], [ 'm' ], [ 'l' ] ] as $size ) {
+                        ( new Resolver( null, Resolver::BROAD, 0.0 ) )->resolve( [ 'kind' => [ $kind ], 'color' => [ $color ], 'size' => $size ] );
+                        $this->next_page();
+                    }
+                }
+            }
+        };
+        $visit();
+
+        self::assertLessThan( 12, count( $this->counting( $visit ) ), 'Of 36.' );
+    }
+
+    public function test_a_very_long_list_is_not_kept(): void {
+        for ( $i = 0; $i < 3000; $i++ ) {
+            $this->db->meta( 1, 'color', 'a color with quite a long name, number ' . $i );
+        }
+        ( new Indexer() )->reindex_object( 1 );
+        ( new Resolver( null, Resolver::BROAD, 0.0 ) )->resolve( [] );
+
+        self::assertSame( [], $this->remembered() );
+    }
+
+    /**
+     * With a persistent object cache, a save inside a transaction says that the
+     * index has changed before others can see the change. What is counted just
+     * then is wrong, so for the first minute it is kept only as long as the
+     * change is old. Every other way of keeping an answer has the same limit.
+     */
+    public function test_what_is_counted_while_a_save_is_under_way_is_soon_forgotten(): void {
+        $longest = function ( int $seconds_ago ): int {
+            $this->options[ Resolver::VERSION_OPTION ] = ( time() - $seconds_ago ) * 1000000;
+            $this->kept_for                            = [];
+            $this->next_page();
+            ( new Resolver( null, Resolver::BROAD, 0.0 ) )->resolve( [ 'color' => [ 'moss' ] ] );
+            self::assertCount( 1, preg_grep( '/^hof_resolve:resolve:/', array_keys( $this->kept_for ) ) );
+            self::assertNotSame( [], preg_grep( '/^' . Resolver::REMEMBERED . '/', array_keys( $this->kept_for ) ) );
+            return max( $this->kept_for );
+        };
+        $this->persistent = true;
+
+        self::assertLessThanOrEqual( 2, $longest( 0 ) );
+        self::assertEqualsWithDelta( 20, $longest( 20 ), 2 );
+        self::assertSame( 86400, $longest( 61 ), 'No save takes that long.' );
+    }
+
+    /** There the version and the rows are in the same database, and others see both at the same moment. */
+    public function test_without_a_persistent_object_cache_they_are_kept_right_away(): void {
+        $this->options[ Resolver::VERSION_OPTION ] = time() * 1000000;
+        ( new Resolver( null, Resolver::BROAD, 0.0 ) )->resolve( [ 'color' => [ 'moss' ] ] );
+
+        self::assertSame( 86400, max( $this->kept_for ) );
+    }
+
+    /** All single filters share the numbers of the whole store, and each adds its own. That must not keep the others for longer. */
+    public function test_new_numbers_do_not_give_old_ones_a_longer_life(): void {
+        $this->persistent                          = true;
+        $this->options[ Resolver::VERSION_OPTION ] = ( time() - 30 ) * 1000000;
+        ( new Resolver( null, Resolver::BROAD, 0.0 ) )->resolve( [ 'color' => [ 'moss' ] ] );
+        $this->next_page();
+        $whole = array_values( preg_grep( '/_all_/', $this->remembered() ) );
+        self::assertCount( 1, $whole );
+        $this->options[ $whole[0] ]['until'] = time() + 5; // 25 seconds later, say.
+        ( new Resolver( null, Resolver::BROAD, 0.0 ) )->resolve( [ 'kind' => [ 'boots' ] ] );
+
+        self::assertLessThanOrEqual( 5, $this->kept_for[ substr( $whole[0], strlen( '_transient_' ) ) ] );
+        self::assertArrayHasKey( 'color', $this->options[ $whole[0] ]['numbers'][''] );
+        self::assertArrayHasKey( 'kind', $this->options[ $whole[0] ]['numbers'][''] );
+    }
+
+    /** The version was a small number that only counted up. */
+    public function test_a_version_from_before_this_has_no_age_and_is_kept_for_a_day(): void {
+        $this->options[ Resolver::VERSION_OPTION ] = 37;
+        ( new Resolver( null, Resolver::BROAD, 0.0 ) )->resolve( [ 'color' => [ 'moss' ] ] );
+
+        self::assertSame( 86400, max( $this->kept_for ) );
+    }
+
+    // ── what a page lists changes without a save ─────────────────────────
+
+    /**
+     * What is filed under the term of the page, and what is hidden, comes from
+     * WordPress's own tables. No facet reads these taxonomies here.
+     *
+     * @param int[] $within
+     * @param int[] $without
+     */
+    #[DataProvider( 'pages_of_other_taxonomies' )]
+    public function test_filing_a_product_somewhere_else_counts_anew( string $taxonomy, array $within, array $without ): void {
+        $this->slow_database();
+        ( new Resolver() )->resolve( [], $within, $without );
+        $this->next_page();
+        $this->store[7]['terms'] = [ ...array_diff( $this->store[7]['terms'], [ self::HIDDEN ] ), 50, self::HIDDEN ];
+        $this->db->file_under( 7, $this->store[7]['terms'] );
+        ( new Indexer() )->on_object_terms_changed( 7, [], [ 50 ], $taxonomy );
+
+        self::assertSame( $this->recount( [], $within, $without, null ), $this->readable( ( new Resolver() )->resolve( [], $within, $without )['counts'] ) );
+    }
+
+    /** @return array<string, array{0: string, 1: int[], 2: int[]}> */
+    public static function pages_of_other_taxonomies(): array {
+        return [
+            'the page of a brand' => [ 'product_brand', [ 50 ], [] ],
+            'what is hidden'      => [ 'product_visibility', [], [ self::HIDDEN ] ],
+        ];
+    }
+
+    /** A nightly import sets the same brands again. WordPress says so each time. */
+    public function test_setting_the_same_terms_again_leaves_the_numbers_alone(): void {
+        $before  = $this->options[ Resolver::VERSION_OPTION ];
+        $indexer = new Indexer();
+        $indexer->on_object_terms_changed( 7, [], [ '51', '50' ], 'product_brand', false, [ 50, 51 ] );
+        self::assertSame( $before, $this->options[ Resolver::VERSION_OPTION ] );
+
+        $indexer->on_object_terms_changed( 7, [], [ 50 ], 'product_brand', false, [ 50, 51 ] );
+        self::assertNotSame( $before, $before = $this->options[ Resolver::VERSION_OPTION ], 'One was taken off.' );
+
+        $indexer->on_object_terms_changed( 7, [], [], 'product_brand', true, [] );
+        self::assertNotSame( $before, $this->options[ Resolver::VERSION_OPTION ], 'When terms are added, WordPress does not say which there were.' );
+    }
+
+    public function test_so_does_deleting_a_term_that_no_facet_shows(): void {
+        $before  = $this->options[ Resolver::VERSION_OPTION ];
+        $indexer = new Indexer();
+        $indexer->on_term_deleting();
+        $indexer->on_term_deleted( 50, 50, 'product_brand' );
+
+        self::assertNotSame( $before, $this->options[ Resolver::VERSION_OPTION ] );
+    }
+
+    /** Or every blog post with a tag would throw away the numbers of the shop. */
+    public function test_what_no_page_shows_leaves_the_numbers_alone(): void {
+        $this->db->post( 900, 'publish', 'post' );
+        $before  = $this->options[ Resolver::VERSION_OPTION ];
+        $indexer = new Indexer();
+        $indexer->on_object_terms_changed( 900, [], [ 50 ], 'product_brand' );
+        $indexer->on_object_terms_changed( 7, [], [ 51 ], 'internal_notes' );
+
+        self::assertSame( $before, $this->options[ Resolver::VERSION_OPTION ] );
+    }
+
+    // ── a database that can't, at first ──────────────────────────────────
+
+    /**
+     * MySQL 8.0 loses a temporary table that is read twice when the server allows
+     * less than 1 MB for one, and the query fails. With more room it works.
+     */
+    public function test_a_failed_count_is_tried_again_with_more_room(): void {
+        $asked = [];
+        $this->db->reading  = static function ( string $sql ) use ( &$asked ): void {
+            if ( str_contains( $sql, 'numbers AS (' ) ) {
+                $asked[] = str_contains( $sql, 'SET_VAR(tmp_table_size' );
+            }
+        };
+        $this->db->failures = [ [ 'SELECT n.', 1146 ] ];
+        $counts = ( new Resolver() )->resolve( [ 'color' => [ 'moss' ], 'kind' => [ 'boots' ] ] )['counts'];
+
+        self::assertSame( [ false, true ], $asked );
+        self::assertSame( $this->recount( [ 'color' => [ 'moss' ], 'kind' => [ 'boots' ] ], [], [], null ), $this->readable( $counts ) );
+        self::assertSame( [], $this->db->logged, 'It worked out, so nobody needs to hear of it.' );
+    }
+
+    /** Drop-ins that spread the load over several databases go by the first word: anything else is a write, and all of those go to one. */
+    public function test_a_count_begins_like_any_other_read(): void {
+        $asked = $this->counting( static fn() => ( new Resolver() )->resolve( [ 'color' => [ 'moss' ], 'kind' => [ 'boots' ] ] ) );
+
+        self::assertNotSame( [], $asked );
+        self::assertSame( $asked, array_values( preg_grep( '/^SELECT /', $asked ) ) );
     }
 
     public function test_what_a_failed_query_said_is_not_remembered(): void {
         $this->slow_database();
-        $this->db->failures = [ [ 'WITH', 1317 ] ];
+        $this->db->failures = [ [ 'SELECT n.', 1317 ], [ 'SELECT /*+', 1317 ] ];
         ( new Resolver() )->resolve( [ 'color' => [ 'moss' ] ] );
         $this->next_page();
 
@@ -273,7 +506,7 @@ final class ResolverNumbersTest extends TestCase {
     /** Every counting query now takes longer than a page should wait. */
     private function slow_database( int $ms = 30 ): void {
         $this->db->reading = static function ( string $sql ) use ( $ms ): void {
-            if ( str_starts_with( ltrim( $sql ), 'WITH' ) ) {
+            if ( str_contains( $sql, 'numbers AS (' ) ) {
                 usleep( $ms * 1000 );
             }
         };
@@ -284,7 +517,7 @@ final class ResolverNumbersTest extends TestCase {
         $asked  = [];
         $before = $this->db->reading;
         $this->db->reading = static function ( string $sql ) use ( &$asked ): void {
-            if ( str_starts_with( ltrim( $sql ), 'WITH' ) ) {
+            if ( str_contains( $sql, 'numbers AS (' ) ) {
                 $asked[] = $sql;
             }
         };

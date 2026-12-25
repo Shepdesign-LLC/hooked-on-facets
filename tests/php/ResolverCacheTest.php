@@ -43,6 +43,7 @@ final class ResolverCacheTest extends TestCase {
     protected function setUp(): void {
         parent::setUp();
         Monkey\setUp();
+        Functions\when( 'wp_using_ext_object_cache' )->justReturn( false );
         $this->cache        = [];
         $this->queryCount   = 0;
         $this->indexVersion = 0;
@@ -76,6 +77,7 @@ final class ResolverCacheTest extends TestCase {
             $this->queryCount++;
             return $this->answer( 'get_col', [ '1', '2', '3' ], [] );
         } );
+        $wpdb->shouldReceive( 'suppress_errors' )->andReturn( false );
         $wpdb->dbh        = (object) [];
         $wpdb->last_error = '';
         $GLOBALS['wpdb']  = $wpdb;

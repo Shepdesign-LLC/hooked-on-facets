@@ -319,7 +319,27 @@ final class IndexerRebuildTest extends TestCase {
         ( new Indexer() )->queue_reindex_all( 50 );
         $this->tick();
 
-        self::assertSame( 1003, get_option( Resolver::VERSION_OPTION ), 'Three batches on.' );
+        self::assertGreaterThan( 1002, get_option( Resolver::VERSION_OPTION ), 'Three batches on.' );
+    }
+
+    /** Two saves that can't see each other yet, because each is in a transaction, count on from the same number. */
+    public function test_two_saves_at_once_never_end_up_with_the_same_number(): void {
+        $this->db->option( Resolver::VERSION_OPTION, 8 );
+        ( new Indexer() )->bump_index_version();
+        $one = get_option( Resolver::VERSION_OPTION );
+        usleep( 2 );
+        $this->db->option( Resolver::VERSION_OPTION, 8 );
+        ( new Indexer() )->bump_index_version();
+
+        self::assertNotSame( $one, get_option( Resolver::VERSION_OPTION ) );
+    }
+
+    public function test_the_number_goes_up_even_when_the_clock_goes_back(): void {
+        $ahead = ( time() + 3600 ) * 1000000;
+        $this->db->option( Resolver::VERSION_OPTION, $ahead );
+        ( new Indexer() )->bump_index_version();
+
+        self::assertSame( $ahead + 1, get_option( Resolver::VERSION_OPTION ) );
     }
 
     public function test_one_run_takes_as_many_chunks_as_fit_in_its_time(): void {
