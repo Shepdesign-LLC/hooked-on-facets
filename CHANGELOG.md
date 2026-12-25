@@ -275,6 +275,12 @@ shoppers saw numbers.
 
 ### Changed
 
+- **The numbers next to the options come faster on large stores.** With 100,000
+  products, "in stock" takes 386 ms instead of 1,768, five filters together 216
+  instead of 447, and one brand 64 instead of 194. The numbers are then
+  remembered until a product changes, also without a persistent object cache. The
+  index table gets one new index for this, once, on the first page after the
+  update. The docs say how long filters really take.
 - The docs say which sources the editor lists, how to use a field that is not in
   the list, and what each WP-CLI command does. Links between the pages work in the
   wiki.

@@ -18,7 +18,11 @@ Yes: Gutenberg, Bricks, Elementor, Divi, and Breakdance are all supported. See [
 
 ## How fast is it?
 
-Fast. On a seeded 100,000-product store, the resolver returns matching IDs at roughly 54ms p95, and a full reindex completes in about 19 seconds. The brand promise is sub-50ms filter queries at scale, and real-world filters (which narrow more aggressively than our worst-case benchmark) land well under that.
+The brand promise is sub-50ms filter queries at scale. On a test store with 100,000 products, finding the products for a filter takes 2 to 62 ms.
+
+The numbers next to the options take longer, because they look at the whole selection. The first page with a filter takes 64 ms for one brand, 216 ms for five filters together and 386 ms for a filter that nearly every product passes, such as "in stock". The numbers are then remembered, so the same filter takes 2 to 57 ms, until a product changes. These times are from a Mac with the database in memory, so a web host can take longer.
+
+Building the index takes about 23 seconds the first time, and about a minute to rebuild. Shoppers can filter during a rebuild.
 
 ## Will it break my site?
 

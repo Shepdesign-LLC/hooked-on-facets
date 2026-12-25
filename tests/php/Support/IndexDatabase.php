@@ -26,6 +26,9 @@ trait IndexDatabase {
 
     private SqliteWpdb $db;
 
+    /** @var array<string, mixed> The object cache, which lasts as long as one page does. */
+    private array $page_cache = [];
+
     /** Call after Monkey\setUp(). */
     private function boot_index_database(): void {
         $this->db = $GLOBALS['wpdb'] = new SqliteWpdb();
@@ -45,12 +48,9 @@ trait IndexDatabase {
         Functions\when( 'apply_filters' )->alias( fn( $hook, $value ) => $hook === 'hof_reindex_run_seconds' ? $this->run_seconds : $value );
         Functions\when( 'wp_json_encode' )->alias( static fn( $data ) => json_encode( $data ) );
         Functions\when( 'number_format_i18n' )->alias( static fn( $n ) => (string) $n );
-        $cache = [];
-        Functions\when( 'wp_cache_get' )->alias( static function ( $key, $group = '' ) use ( &$cache ) {
-            return $cache[ "$group:$key" ] ?? false;
-        } );
-        Functions\when( 'wp_cache_set' )->alias( static function ( $key, $value, $group = '' ) use ( &$cache ) {
-            $cache[ "$group:$key" ] = $value;
+        Functions\when( 'wp_cache_get' )->alias( fn( $key, $group = '' ) => $this->page_cache[ "$group:$key" ] ?? false );
+        Functions\when( 'wp_cache_set' )->alias( function ( $key, $value, $group = '' ) {
+            $this->page_cache[ "$group:$key" ] = $value;
             return true;
         } );
         // An option is read again after this, so what another request has stored shows.

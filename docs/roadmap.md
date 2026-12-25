@@ -21,7 +21,7 @@ HOF 1.0.0 is feature-complete. Everything below is in the box today.
 - [x] Custom-field sources: ACF, Meta Box, Pods
 - [x] Page builder integrations: Gutenberg, Bricks, Elementor, Divi, Breakdance
 - [x] Licensing for premium distribution
-- [x] Performance: `resolve_ids()` ~54ms p95 and full reindex ~19s on 100k products
+- [x] Performance on 100k products: finding the products in 2 to 62ms, index built in 23s
 - [x] Security & quality scaffold (CodeQL, Dependabot, secret scanning, branch ruleset)
 - [x] CI: PHP + JS lint, markdown lint, build
 - [x] GitHub Wiki (these pages)

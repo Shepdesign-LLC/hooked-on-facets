@@ -21,8 +21,13 @@ template files.
 
 **Performance is the brand.** Filters resolve through a narrow-EAV index served by
 a MySQL `INTERSECT` engine with covering indexes — not live `WP_Query` meta lookups.
-On a seeded 100k-product / 500k-row dataset, `resolve_ids()` runs at ~54ms p95 and a
-full reindex completes in ~19s.
+
+Measured on a Mac, with a test store of 100,000 products and six facets, its
+database in memory and no persistent object cache: finding the products takes 2 to 62 ms. The first page
+with a filter also counts the numbers next to the options, and takes 64 ms for one
+brand and 386 ms for a filter that nearly every product passes. The numbers are
+then remembered until a product changes, and the same page takes 2 to 57 ms.
+Building the index takes 23 seconds the first time, and about a minute to rebuild.
 
 = Facet types (10) =
 

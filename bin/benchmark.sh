@@ -4,7 +4,7 @@
 #
 # Usage (inside the wp-cli container):
 #   ./bin/benchmark.sh
-#   ITERATIONS=500 ./bin/benchmark.sh
+#   ITERATIONS=100 ./bin/benchmark.sh
 #   INCLUDE_REINDEX=1 ./bin/benchmark.sh
 #   SKIP_EXPLAIN=1 ./bin/benchmark.sh
 #
@@ -12,8 +12,8 @@
 #   docker compose exec wp-cli bash /var/www/html/wp-content/plugins/hooked-on-facets/bin/benchmark.sh
 #
 # Tunables (env vars):
-#   ITERATIONS         How many timed calls per stat (default 200).
-#   WARMUP             Throwaway calls before measurement (default 10).
+#   ITERATIONS         How many timed calls per filter and column (default 20).
+#   WARMUP             Throwaway calls before measurement (default 2).
 #   INCLUDE_REINDEX    Set non-empty to also benchmark a full reindex.
 #   SKIP_EXPLAIN       Set non-empty to skip EXPLAIN ANALYZE output.
 #
@@ -22,8 +22,8 @@
 
 set -euo pipefail
 
-ITERATIONS="${ITERATIONS:-200}"
-WARMUP="${WARMUP:-10}"
+ITERATIONS="${ITERATIONS:-20}"
+WARMUP="${WARMUP:-2}"
 REINDEX_FLAG="$( [ -n "${INCLUDE_REINDEX:-}" ] && echo 'true' || echo 'false' )"
 EXPLAIN_FLAG="$( [ -n "${SKIP_EXPLAIN:-}"    ] && echo 'false' || echo 'true' )"
 

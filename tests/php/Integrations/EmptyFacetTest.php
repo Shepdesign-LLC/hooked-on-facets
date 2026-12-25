@@ -42,6 +42,8 @@ final class EmptyFacetTest extends TestCase {
             [ 'name' => 'pages', 'kind' => 'view', 'display' => 'pagination' ],
         ] : $default );
         Functions\when( 'wp_cache_get' )->justReturn( false );
+        Functions\when( 'get_transient' )->justReturn( false );
+        Functions\when( 'set_transient' )->justReturn( true );
         Functions\when( 'wp_cache_set' )->justReturn( true );
         $GLOBALS['wpdb']         = Mockery::mock()->shouldIgnoreMissing( [] ); // An index with nothing in it.
         $GLOBALS['wpdb']->prefix = 'wp_';

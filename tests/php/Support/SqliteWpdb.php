@@ -28,6 +28,9 @@ final class SqliteWpdb {
     /** Called with every statement before it runs. */
     public ?\Closure $before = null;
 
+    /** Called with every question before it is answered. */
+    public ?\Closure $reading = null;
+
     /**
      * Statements that fail once, by how they start, and MySQL's error number
      * for it. As there, a deadlock (1213) undoes the open transaction, a lock
@@ -221,9 +224,12 @@ final class SqliteWpdb {
         return $before;
     }
 
-    /** Null when it fails. MySQL's index hints change how fast an answer comes, not the answer. */
+    /** Null when it fails. MySQL's index hints and join orders change how fast an answer comes, not the answer. */
     private function read( string $sql ): ?\PDOStatement {
-        return $this->fails( $sql ) ? null : $this->db->query( (string) preg_replace( '/ USE INDEX \(\w+\)/', '', $sql ) );
+        if ( $this->reading !== null ) {
+            ( $this->reading )( $sql );
+        }
+        return $this->fails( $sql ) ? null : $this->db->query( (string) preg_replace( [ '/ USE INDEX \(\w+\)/', '/\bSTRAIGHT_JOIN\b/' ], [ '', 'JOIN' ], $sql ) );
     }
 
     /**
