@@ -58,7 +58,6 @@ describe('contrast', () => {
         const edges = [
             ['#hof-admin-root .hof-input', 'border'],
             ['#hof-admin-root .hof-tk-swatch', 'border'],
-            ['#hof-admin-root .hof-tk-css', 'border'],
             ['#hof-admin-root .hof-ed-name:hover', 'border-color'],
             ['#hof-admin-root input[type="checkbox"]', 'border'],
             ['#hof-admin-root input[type="checkbox"]:focus', 'border-color'],

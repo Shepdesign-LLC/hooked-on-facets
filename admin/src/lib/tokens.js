@@ -1,5 +1,3 @@
-import { scopeCss } from './customCss.js';
-
 // The tokens the Styles screen edits, in the order it lists them.
 // Names are the CSS variables; PHP (brand-tokens.json) owns the brand values.
 // The admin itself has the colors marked inAdmin (DesignTokens::ADMIN_TOKENS).
@@ -60,9 +58,6 @@ const ANY_PROPERTY = /^(inherit|initial|unset|revert|revert-layer)$/i;
 export const canUse = ({ kind, ofText = false }, value) =>
     value === '' || !PROPERTY[kind] || (ANY_PROPERTY.test(value) ? ofText : CSS.supports(PROPERTY[kind], value));
 
-// The most custom CSS the server stores, in bytes (DesignTokens::MAX_CSS_BYTES).
-export const MAX_CSS_BYTES = 20000;
-
 // Public facets read tokens from these two selectors, not :root, so an
 // override on :root never reaches them. See public/src/styles/facets.css.
 export const TOKEN_SELECTOR = '.hof-facet, .hof-results';
@@ -76,26 +71,3 @@ export function tokenBlock(tokens) {
         .map(([k, v]) => `    ${k}: ${String(v).trim()};`);
     return `${TOKEN_SELECTOR} {\n${lines.join('\n')}\n}`;
 }
-
-// The site prints the CSS without its comments, as DesignTokens::public_css()
-// does. Scoping depends on it: an apostrophe in a comment reads as an open
-// string, and every rule after it would lose its prefix. A comment that isn't
-// closed yet runs to the end; one inside a string is text.
-const withoutComments = (css) =>
-    css.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\/\*.*?(?:\*\/|$)/gs, '$1');
-
-// What the front end will print: the token block, then the site CSS, scoped
-// to one facet when asked.
-export function customCssFor({ customCss, scope, facet }) {
-    const css = withoutComments(String(customCss || '')).trim();
-    if (css === '') return '';
-    return scope === 'facet' && facet ? scopeCss(css, facet) : css;
-}
-
-export function generatedCss(state) {
-    const custom = customCssFor(state);
-    return custom === '' ? tokenBlock(state.tokens) : `${tokenBlock(state.tokens)}\n\n${custom}`;
-}
-
-// @import in the preview would make the admin fetch whatever a draft names.
-export const previewSafe = (css) => String(css).replace(/@import[^;]*;?/gi, '');

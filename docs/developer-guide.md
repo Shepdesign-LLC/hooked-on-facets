@@ -75,6 +75,8 @@ body .hof-active-filters {
 
 Set them on these three classes, not on `:root`: the plugin sets its own values there, and those win over anything a facet inherits. The Styles screen lists every variable next to its field.
 
+For CSS of your own, use your theme or **Additional CSS** in WordPress. Every facet has the class `hof-facet`, and one facet has `hof-facet--` with its slug, such as `hof-facet--brand`.
+
 On a dark page, facets that could not be read switch to light text and dark fields by themselves. Colors that can be read stay as they are. To decide it yourself, put `data-hof-theme="light"` or `data-hof-theme="dark"` on an element around the facets, such as `<body>`.
 
 ## getting help

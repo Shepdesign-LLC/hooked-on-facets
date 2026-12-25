@@ -33,6 +33,8 @@ final class AssetLoader implements Bootable {
 
     private const ENTRY = 'public/src/main.js';
 
+    private const TOKENS = 'hof-tokens';
+
     private const MODULE_HANDLES = [ 'hof-public-main', 'hof-vite-public-client' ];
 
     public function register_hooks(): void {
@@ -40,17 +42,8 @@ final class AssetLoader implements Bootable {
         // After every list on the page, and before WordPress prints the script.
         add_action( 'wp_footer',           [ $this, 'say_which_lists_follow' ], 19 );
         add_filter( 'script_loader_tag',   [ $this, 'script_as_module' ], 10, 3 );
-        // Priority 20 — must run AFTER wp_print_styles (default 8) so the
-        // inline <style> block follows the bundled stylesheet in source
-        // order. CSS cascade: equal specificity, later wins → the filter's
-        // user-provided values override the bundle's defaults. At p5 (the
-        // previous value) the bundle was overwriting filter values, making
-        // hof_public_css_tokens effectively dead for any token the bundle
-        // also defined.
-        add_action( 'wp_head',             [ $this, 'print_token_block' ], 20 );
-        // Site CSS from Design tokens prints straight after the tokens so it
-        // can use and override them.
-        add_action( 'wp_head',             [ $this, 'print_custom_css' ], 21 );
+        // After the stylesheets: of two rules that are as strong, the later one wins.
+        add_action( 'wp_enqueue_scripts',  [ $this, 'add_tokens' ], 11 );
     }
 
     public function enqueue(): void {
@@ -233,12 +226,15 @@ final class AssetLoader implements Bootable {
     }
 
     /**
-     * Print CSS tokens scoped to .hof-facet / .hof-results on the frontend.
+     * Add the CSS tokens to the page, scoped to .hof-facet / .hof-results.
      *
      * Same tokens as the admin (single source of truth via filter), but
      * scoped to HOF surfaces so we don't leak vars into the theme.
+     *
+     * They have a handle of their own, with no file, so they are also there when
+     * the development server brings the styles.
      */
-    public function print_token_block(): void {
+    public function add_tokens(): void {
         /**
          * Mirrors `hof_admin_css_tokens` — same shape, separate filter so
          * frontend can diverge from the dashboard if desired.
@@ -252,7 +248,7 @@ final class AssetLoader implements Bootable {
         // of them can be added to this filter from theme code without
         // touching the bundle.
         $tokens = (array) apply_filters( 'hof_public_css_tokens', apply_filters( 'hof_admin_css_tokens',
-            // What the admin saved under Design tokens, over the defaults. The
+            // What the admin saved under Styles, over the defaults. The
             // filters still get the last word.
             array_merge( DesignTokens::defaults(), DesignTokens::saved_overrides() )
         ) );
@@ -269,25 +265,9 @@ final class AssetLoader implements Bootable {
             $lines[] = sprintf( '%s: %s;', $safe_key, $safe_value );
         }
 
-        printf(
-            '<style id="hof-tokens">.hof-facet, .hof-results, .hof-active-filters { %s }</style>',
-            implode( ' ', $lines ) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- sanitized above.
-        );
-    }
-
-    /**
-     * Print the site CSS saved under Design tokens, after the token block.
-     * Sanitized on save and again here; scoped to one facet when asked.
-     */
-    public function print_custom_css(): void {
-        $css = DesignTokens::public_css();
-        if ( $css === '' ) {
-            return;
-        }
-        printf(
-            '<style id="hof-custom-css">%s</style>',
-            $css // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- DesignTokens::sanitize_css() leaves no '<' that starts a tag, and no unsafe declarations.
-        );
+        wp_register_style( self::TOKENS, false, [], HOF_VERSION );
+        wp_add_inline_style( self::TOKENS, sprintf( '.hof-facet, .hof-results, .hof-active-filters { %s }', implode( ' ', $lines ) ) );
+        wp_enqueue_style( self::TOKENS );
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────

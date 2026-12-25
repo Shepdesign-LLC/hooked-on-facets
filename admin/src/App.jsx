@@ -515,7 +515,6 @@ export default function App({ bootstrap }) {
                         draft={tokensDraft}
                         onDraft={setTokensDraft}
                         onSaved={setTokens}
-                        facets={saved}
                     />
                 )}
 

@@ -8,24 +8,20 @@ import { createRoot } from 'react-dom/client';
 vi.mock('../../admin/src/components/DesignTokens.jsx', async () => {
     const { createElement: h } = await import('react');
     return {
-        default: function Styles({ saved, draft, onDraft, onSaved, facets }) {
-            const edit = (patch) => onDraft({
-                tokens: { ...saved.tokens }, customCss: saved.custom_css, scope: 'site', facet: '', ...draft, ...patch,
-            });
+        default: function Styles({ saved, draft, onDraft, onSaved }) {
+            const edit = (tokens) => onDraft({ tokens: { ...(draft || saved).tokens, ...tokens } });
             const save = async () => {
                 const res = await fetch('/wp-json/hof/v1/tokens', {
                     method: 'PUT',
-                    body: JSON.stringify({ tokens: draft.tokens, custom_css: draft.customCss }),
+                    body: JSON.stringify({ tokens: draft.tokens }),
                 });
                 onSaved(await res.json());
                 onDraft(null);
             };
             return h('div', null,
                 h('output', { className: 'styles-primary' }, (draft || saved).tokens['--hof-primary']),
-                h('output', { className: 'styles-css' }, draft ? draft.customCss : saved.custom_css),
-                h('output', { className: 'styles-facets' }, facets.map((f) => f.name).join(',')),
-                h('button', { onClick: () => edit({ tokens: { ...(draft || saved).tokens, '--hof-primary': '#ff0000' } }) }, 'Make it red'),
-                h('button', { onClick: () => edit({ customCss: '.hof-facet { gap: 4px; }' }) }, 'Type CSS'),
+                h('button', { onClick: () => edit({ '--hof-primary': '#ff0000' }) }, 'Make it red'),
+                h('button', { onClick: () => edit({ '--hof-radius-sm': '4px' }) }, 'Make it round'),
                 h('button', { onClick: save }, 'Save styles'));
         },
     };
@@ -76,7 +72,7 @@ function fakeServer(facets) {
         facets,
         session: null,
         revision: 'r1',
-        tokens: { tokens: { '--hof-primary': '#534AB7' }, custom_css: '', scope: 'site', facet: '' },
+        tokens: { tokens: { '--hof-primary': '#534AB7' } },
         seo: {
             settings: { manage_canonical: true, noindex_combos: true, noindex_threshold: 2, title_suffix: true },
             pretty_urls: { enabled: false, base: 'filter', available: true, warning: null },
@@ -109,7 +105,7 @@ function fakeServer(facets) {
         },
         'PUT tokens': (sent) => {
             on.tokens = { ...on.tokens, ...sent };
-            return [200, { ...on.tokens, rejected: [], css_changed: false }];
+            return [200, { ...on.tokens, rejected: [] }];
         },
         'GET seo-settings': () => [200, on.seo],
         'POST seo-settings': (sent) => {
@@ -766,31 +762,20 @@ describe('Styles', () => {
         await rail('Styles');
         expect($('.styles-primary').textContent).toBe('#ff0000');
 
-        await click(button('Type CSS'));
+        await click(button('Make it round'));
         await click(button('Save styles'));
-        expect(server.sent('PUT tokens')[1]).toEqual({ tokens: { '--hof-primary': '#ff0000' }, custom_css: '.hof-facet { gap: 4px; }' });
-    });
-
-    it('offers the facets on the site, because the CSS works by slug', async () => {
-        await load();
-        await rail('Facets');
-        await press('Duplicate', 'color'); // not saved
-        await openFacet('brand');
-        await type(slug(), 'brand_x'); // not saved
-        await rail('Styles');
-
-        expect($('.styles-facets').textContent).toBe('brand,color');
+        expect(server.sent('PUT tokens')[1]).toEqual({ tokens: { '--hof-primary': '#ff0000', '--hof-radius-sm': '4px' } });
     });
 
     it('keeps its draft when you open another screen, and warns before you leave the page', async () => {
         await load();
         await rail('Styles');
-        await click(button('Type CSS'));
+        await click(button('Make it red'));
         await rail('Facets');
         expect(leavePage()).toBe(true);
 
         await rail('Styles');
-        expect($('.styles-css').textContent).toBe('.hof-facet { gap: 4px; }');
+        expect($('.styles-primary').textContent).toBe('#ff0000');
     });
 });
 

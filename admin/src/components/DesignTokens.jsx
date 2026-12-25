@@ -4,20 +4,14 @@ import { saveTokens } from '../api.js';
 import Notice from './ui/Notice.jsx';
 import Tip from './ui/Tip.jsx';
 import ViewHeader from './ui/ViewHeader.jsx';
-import { Seg } from './editor/TypeSettings.jsx';
 import publicCss from '../../../public/src/styles/facets.css?inline';
-import { fmt } from '../lib/format.js';
 import { docUrl } from '../lib/help.js';
 import {
-    MAX_CSS_BYTES,
     TOKEN_GROUPS,
     WRONG_VALUE,
     canUse,
     cleanValue,
-    customCssFor,
-    generatedCss,
     isHex,
-    previewSafe,
     tokenBlock,
 } from '../lib/tokens.js';
 
@@ -27,18 +21,10 @@ const TOKENS_TIP =
     'A token is a named value like --hof-primary. Facets use the name, not the color, so changing the value ' +
     'restyles everything at once. Bricks global classes on facet elements read these same variables.';
 
-const CSS_TIP =
-    'Anything you write here loads after the tokens, on your site and in this preview. Use the hof- classes and ' +
-    'the tokens above. Scope it to one facet with .hof-facet--<slug>, or leave it site-wide.';
-
 // The preview facets: a list and a button facet, as the front end renders them.
-// Static text only. The facet slug is the one part that varies, and it is
-// reduced to [a-z0-9_-] before it gets here.
-function previewMarkup(slug) {
-    const safeSlug = String(slug).replace(/[^a-z0-9_-]/gi, '');
-    const cls = `hof-facet--${safeSlug}`;
-    return `
-<div class="hof-facet hof-facet-checkbox ${cls}">
+// Static text only.
+const PREVIEW = `
+<div class="hof-facet hof-facet-checkbox">
   <fieldset class="hof-facet-fieldset">
     <legend class="hof-facet-label">Brand</legend>
     <ul class="hof-facet-options">
@@ -48,7 +34,7 @@ function previewMarkup(slug) {
     </ul>
   </fieldset>
 </div>
-<div class="hof-facet hof-facet-checkbox ${cls}" data-hof-style="buttons" style="margin-top:14px">
+<div class="hof-facet hof-facet-checkbox" data-hof-style="buttons" style="margin-top:14px">
   <fieldset class="hof-facet-fieldset">
     <legend class="hof-facet-label">Brand, as buttons</legend>
     <div class="hof-facet__buttons">
@@ -58,12 +44,10 @@ function previewMarkup(slug) {
     </div>
   </fieldset>
 </div>`;
-}
 
-// Rendered in a shadow root so the public stylesheet and the site's custom CSS
-// apply to the preview alone. The admin has its own .hof-btn, and the public
-// one must not fight it.
-function ShadowPreview({ tokens, customCss, slug }) {
+// Rendered in a shadow root so the public stylesheet applies to the preview
+// alone. The admin has its own .hof-btn, and the public one must not fight it.
+function ShadowPreview({ css }) {
     const host = useRef(null);
     const shadow = useRef(null);
 
@@ -78,11 +62,11 @@ function ShadowPreview({ tokens, customCss, slug }) {
         const style = document.createElement('style');
         // The last facet's space below belongs to a sidebar, not to this card.
         const flush = '.hof-facet:last-child { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }';
-        style.textContent = `${publicCss}\n${flush}\n${tokenBlock(tokens)}\n${previewSafe(customCss)}`;
+        style.textContent = `${publicCss}\n${flush}\n${css}`;
         const body = document.createElement('div');
-        body.innerHTML = previewMarkup(slug);
+        body.innerHTML = PREVIEW;
         root.replaceChildren(style, body);
-    }, [tokens, customCss, slug]);
+    }, [css]);
 
     return <div ref={host} className="hof-tk-shadow" data-testid="tokens-preview" />;
 }
@@ -124,12 +108,11 @@ function TokenRow({ token, value, problem, onChange, onLeave }) {
 
 /**
  * @param {{ saved: object, draft: object|null, onDraft: React.Dispatch<React.SetStateAction<object|null>>,
- *           onSaved: (response: object) => void, facets: object[] }} props
+ *           onSaved: (response: object) => void }} props
  *   App holds what is saved and what isn't yet, so opening another screen loses
- *   neither. This screen keeps no copy of its own. facets are the ones on the
- *   site, because CSS for one facet goes by its slug there.
+ *   neither. This screen keeps no copy of its own.
  */
-export default function DesignTokens({ saved, draft, onDraft, onSaved, facets = [] }) {
+export default function DesignTokens({ saved, draft, onDraft, onSaved }) {
     const base = useMemo(() => snapshot(saved), [saved]);
     const state = draft || base;
     const dirty = !same(state, base);
@@ -142,13 +125,12 @@ export default function DesignTokens({ saved, draft, onDraft, onSaved, facets = 
 
     // An edit that ends up at the saved values leaves nothing to save. An error
     // stays while you fix it; "Saved" would be wrong next to a new edit.
-    const edit = (patch) => {
-        const next = { ...latest.current, ...patch };
+    const edit = (tokens) => {
+        const next = { tokens: { ...latest.current.tokens, ...tokens } };
         latest.current = next;
         onDraft(same(next, base) ? null : next);
         setNote((n) => (n?.type === 'error' ? n : null));
     };
-    const setToken = (name, value) => edit({ tokens: { ...latest.current.tokens, [name]: value } });
 
     // Nobody types a color in one go, so a field says what is wrong with it
     // once you leave it. What the server refused is wrong until it changes.
@@ -172,11 +154,7 @@ export default function DesignTokens({ saved, draft, onDraft, onSaved, facets = 
         [name, cleanValue(TOKENS.find((t) => t.name === name) || {}, value)]
     )), [state.tokens]);
 
-    const slug = state.scope === 'facet' && state.facet ? state.facet : 'preview';
-    const css = useMemo(() => generatedCss({ ...state, tokens }), [state, tokens]);
-    // The preview applies the same scoping the front end will.
-    const previewCss = useMemo(() => customCssFor(state), [state]);
-    const cssBytes = useMemo(() => new TextEncoder().encode(state.customCss).length, [state.customCss]);
+    const css = useMemo(() => tokenBlock(tokens), [tokens]);
 
     const copy = async () => {
         try {
@@ -189,7 +167,7 @@ export default function DesignTokens({ saved, draft, onDraft, onSaved, facets = 
 
     // Only fills the form. The site keeps its styles until they are saved.
     const reset = () => {
-        edit({ tokens: { ...saved.brand } });
+        edit(saved.brand);
         setNote({
             type: 'success',
             text: same(latest.current, base)
@@ -212,12 +190,7 @@ export default function DesignTokens({ saved, draft, onDraft, onSaved, facets = 
         }
         setBusy(true);
         try {
-            const res = await saveTokens({
-                tokens,
-                custom_css: sent.customCss,
-                scope: sent.scope,
-                facet: sent.facet,
-            });
+            const res = await saveTokens({ tokens });
             if (res.saved === false) {
                 setRefused(Object.fromEntries(res.rejected.map((name) => [name, sent.tokens[name]])));
                 stop();
@@ -232,22 +205,13 @@ export default function DesignTokens({ saved, draft, onDraft, onSaved, facets = 
             // App's draft of this moment: you may have left this screen and come back.
             onDraft((now) => unsaved(now || base));
             const recolored = TOKENS.some((t) => t.inAdmin && stored.tokens[t.name] !== base.tokens[t.name]);
-            setNote(outcome(res.css_changed, unsaved(latest.current) !== null, recolored));
+            setNote({ type: 'success', text: outcome(unsaved(latest.current) !== null, recolored) });
         } catch (e) {
             setNote({ type: 'error', text: `Could not save: ${e.message}` });
         } finally {
             setBusy(false);
         }
     };
-
-    const chooseScope = (scope) => {
-        edit({ scope, facet: scope === 'facet' ? state.facet || facets[0]?.name || '' : state.facet });
-    };
-
-    // The facet this CSS was saved for can be gone since. Without an option of
-    // its own the box would show the first facet, as if the CSS were for that one.
-    const listed = facets.some((f) => f.name === state.facet);
-    const unlisted = facets.length > 0 ? 'Pick a facet' : 'No facets yet';
 
     return (
         <div className="hof-tokens">
@@ -295,7 +259,7 @@ export default function DesignTokens({ saved, draft, onDraft, onSaved, facets = 
                                     problem={typing !== t.name && wrong.includes(t) ? WRONG_VALUE[t.kind] : null}
                                     onChange={(v) => {
                                         setTyping(t.name);
-                                        setToken(t.name, v);
+                                        edit({ [t.name]: v });
                                     }}
                                     onLeave={() => setTyping(null)}
                                 />
@@ -307,76 +271,17 @@ export default function DesignTokens({ saved, draft, onDraft, onSaved, facets = 
                 <div className="hof-tk-side">
                     <div className="hof-panel hof-tk-pad">
                         <h3 className="hof-tk-sec">Live preview</h3>
-                        <ShadowPreview tokens={tokens} customCss={previewCss} slug={slug} />
-                    </div>
-
-                    <div className="hof-panel hof-tk-pad">
-                        <div className="hof-step-head">
-                            <h3 className="hof-tk-sec">Custom CSS</h3>
-                            <Tip text={CSS_TIP} />
-                            <a href={docUrl('design-tokens')} target="_blank" rel="noopener noreferrer">Docs</a>
-                        </div>
-                        <div className="hof-row">
-                            <span>Scope</span>
-                            <Seg
-                                label="Scope"
-                                value={state.scope}
-                                onChange={chooseScope}
-                                options={[
-                                    { value: 'site', label: 'Site-wide' },
-                                    { value: 'facet', label: 'This facet' },
-                                ]}
-                            />
-                        </div>
-                        {state.scope === 'facet' && (
-                            <div className="hof-row">
-                                <label htmlFor="hof-tk-facet">Facet</label>
-                                <select
-                                    id="hof-tk-facet"
-                                    className="hof-input"
-                                    aria-describedby="hof-tk-scope-help"
-                                    value={state.facet}
-                                    onChange={(e) => edit({ facet: e.target.value })}
-                                >
-                                    {!listed && (
-                                        <option value={state.facet}>
-                                            {state.facet ? `${state.facet} (no longer exists)` : unlisted}
-                                        </option>
-                                    )}
-                                    {facets.map((f) => (
-                                        <option key={f.name} value={f.name}>{f.label || f.name}</option>
-                                    ))}
-                                </select>
-                            </div>
-                        )}
-                        <p className="hof-note" id="hof-tk-scope-help">
-                            This CSS is in one place at a time. When you choose another, it moves there.
-                        </p>
-                        <textarea
-                            className="hof-tk-css hof-mono"
-                            rows={7}
-                            spellCheck="false"
-                            aria-label="Custom CSS"
-                            aria-describedby="hof-tk-css-help"
-                            value={state.customCss}
-                            onChange={(e) => edit({ customCss: e.target.value })}
-                        />
-                        <p className="hof-note" id="hof-tk-css-help">
-                            The preview updates as you type. Comments and media ranges like (width &lt; 600px) are
-                            kept. Saving removes anything that could load or run something: imports, scripts and urls
-                            that don&apos;t start with http:// or https://.
-                        </p>
-                        {cssBytes > MAX_CSS_BYTES * 0.9 && (
-                            <p className={`hof-note ${cssBytes > MAX_CSS_BYTES ? 'hof-field-warn' : ''}`}>
-                                {fmt(cssBytes)} of {fmt(MAX_CSS_BYTES)} bytes used.
-                                {cssBytes > MAX_CSS_BYTES && " It can't be saved until it is shorter."}
-                            </p>
-                        )}
+                        <ShadowPreview css={css} />
                     </div>
 
                     <div className="hof-panel hof-tk-pad">
                         <h3 className="hof-tk-sec">Generated CSS</h3>
                         <pre className="hof-tk-pre hof-mono" data-testid="tokens-css">{css}</pre>
+                        <p className="hof-note">
+                            CSS of your own goes in your theme, or in WordPress under Additional CSS. Facets have
+                            hof- classes you can use there.{' '}
+                            <a href={docUrl('design-tokens')} target="_blank" rel="noopener noreferrer">Docs</a>
+                        </p>
                     </div>
                 </div>
             </div>
@@ -386,49 +291,25 @@ export default function DesignTokens({ saved, draft, onDraft, onSaved, facets = 
 
 // The form's own shape, from what the server sends.
 function snapshot(d) {
-    return {
-        tokens: { ...(d?.tokens || {}) },
-        customCss: d?.custom_css || '',
-        scope: d?.scope === 'facet' ? 'facet' : 'site',
-        facet: d?.facet || '',
-    };
+    return { tokens: { ...(d?.tokens || {}) } };
 }
 
-// The same as far as saving goes: the facet only counts when the CSS is for one.
 function same(a, b) {
-    return a.customCss === b.customCss
-        && a.scope === b.scope
-        && (a.scope === 'site' || a.facet === b.facet)
-        && Object.keys({ ...a.tokens, ...b.tokens }).every((name) => a.tokens[name] === b.tokens[name]);
+    return Object.keys({ ...a.tokens, ...b.tokens }).every((name) => a.tokens[name] === b.tokens[name]);
 }
 
 // What changed in the form while a save was running stays as it is. Everything
 // else takes what the server stored, which can differ from what was sent.
 function keepNewer(now, sent, stored) {
-    const pick = (a, b, c) => (a === b ? c : a);
     return {
         tokens: Object.fromEntries(Object.keys(stored.tokens).map((name) =>
-            [name, pick(now.tokens[name], sent.tokens[name], stored.tokens[name])]
+            [name, now.tokens[name] === sent.tokens[name] ? stored.tokens[name] : now.tokens[name]]
         )),
-        customCss: pick(now.customCss, sent.customCss, stored.customCss),
-        scope: pick(now.scope, sent.scope, stored.scope),
-        facet: pick(now.facet, sent.facet, stored.facet),
     };
 }
 
-// What a save did. Removed CSS reads as an error, because the site doesn't show
-// what was typed.
-function outcome(cssChanged, editedSince, recolored) {
-    if (cssChanged) {
-        return {
-            type: 'error',
-            text: 'Saved. Some of your CSS was removed because it could load or run something. The box shows what was kept.',
-        };
-    }
-    return {
-        type: 'success',
-        text: editedSince
-            ? 'Saved. What you typed while saving is not saved yet.'
-            : `Saved.${recolored ? ' Admin colors update on the next page load.' : ''}`,
-    };
+// What a save did.
+function outcome(editedSince, recolored) {
+    if (editedSince) return 'Saved. What you typed while saving is not saved yet.';
+    return `Saved.${recolored ? ' Admin colors update on the next page load.' : ''}`;
 }

@@ -418,7 +418,7 @@ describe('Help in the app', () => {
         proActive: true, version: '1.1.1', restUrl: '/wp-json/hof/v1/', nonce: 'x',
         facets: [{ name: 'brand', label: 'Brand', kind: 'taxonomy', source: 'pa_brand', display: 'checkbox', post_type: 'product', settings: {} }],
         facetsRevision: 'r1', telemetry: {}, tokens: {}, availableDisplays: ['checkbox', 'swiper'],
-        designTokens: { tokens: brand, brand, custom_css: '', scope: 'site', facet: '' },
+        designTokens: { tokens: brand, brand },
     };
     const rail = (label) => [...host.querySelectorAll('.hof-rail-item')].find((b) => b.textContent === label);
     const helpButton = () => host.querySelector('.hof-topbar .hof-btn-help');
