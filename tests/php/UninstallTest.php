@@ -12,6 +12,7 @@ use Brain\Monkey\Functions;
 use HookedOnFacets\Filter\Resolver;
 use HookedOnFacets\Tests\Support\SqliteWpdb;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 require_once HOF_PLUGIN_DIR . 'includes/uninstall.php';
@@ -26,6 +27,7 @@ final class UninstallTest extends TestCase {
     protected function setUp(): void {
         parent::setUp();
         Monkey\setUp();
+        Functions\when( 'wp_using_ext_object_cache' )->justReturn( false );
     }
 
     protected function tearDown(): void {
@@ -98,7 +100,7 @@ final class UninstallTest extends TestCase {
     }
 
     /** What is left of the plugin's options after it was deleted. */
-    private function options_left( bool $opted_in, ?callable $delete_transient = null ): array {
+    private function options_left( bool $opted_in, ?callable $delete_transient = null, ?callable $fill = null ): array {
         $options = array_fill_keys( HOF_UNINSTALL_OPTIONS, 'something' );
         $options['hof_uninstall_remove_data'] = $opted_in;
         Functions\when( 'is_multisite' )->justReturn( false );
@@ -116,6 +118,9 @@ final class UninstallTest extends TestCase {
             Functions\when( 'delete_transient' )->alias( $delete_transient );
         }
         $GLOBALS['wpdb'] = new SqliteWpdb();
+        if ( $fill !== null ) {
+            $fill();
+        }
 
         \hof_uninstall();
 
@@ -133,19 +138,49 @@ final class UninstallTest extends TestCase {
         $GLOBALS['wpdb']->indexed( 'color', 'red' );
     }
 
-    /** The list is written by hand there too, because the plugin's classes are not loaded then. */
-    public function test_and_so_do_all_remembered_numbers(): void {
-        $forgotten = [ 'by the plugin' => [], 'on uninstall' => [] ];
-        $by        = 'on uninstall';
-        $this->options_left( true, static function ( string $name ) use ( &$forgotten, &$by ): bool {
-            $forgotten[ $by ][] = $name;
-            return true;
-        } );
-        $by = 'by the plugin';
-        Resolver::forget_numbers();
+    /** There are hundreds of places, so one query takes them all. It is written by hand on uninstall, because the plugin's classes are not loaded then. */
+    #[DataProvider( 'ways_to_go' )]
+    public function test_and_so_do_all_remembered_numbers( bool $deleted ): void {
+        $others = [ '_transient_hofXnumbers_1', '_transient_doing_cron', 'hof_numbers_of_another_plugin' ];
+        $fill   = static function () use ( $others ): void {
+            foreach ( [ '_transient_hof_numbers_7', '_transient_timeout_hof_numbers_7', '_transient_hof_numbers_all_255', '_transient_timeout_hof_numbers_all_255', '_transient_hof_numbers_typed_31', '_transient_timeout_hof_numbers_typed_31', ...$others ] as $name ) {
+                $GLOBALS['wpdb']->option( $name, 'something' );
+            }
+        };
 
-        self::assertCount( 2 * Resolver::PLACES, $forgotten['by the plugin'] );
-        self::assertSame( [], array_diff( $forgotten['by the plugin'], $forgotten['on uninstall'] ) );
+        if ( $deleted ) {
+            $this->options_left( true, null, $fill );
+        } else {
+            $GLOBALS['wpdb'] = new SqliteWpdb();
+            $fill();
+            Resolver::forget_numbers();
+        }
+
+        self::assertSame( $others, $GLOBALS['wpdb']->get_col( 'SELECT option_name FROM wp_options ORDER BY rowid' ) );
+    }
+
+    /** @return array<string, array{0: bool}> */
+    public static function ways_to_go(): array {
+        return [ 'when the plugin is switched off' => [ false ], 'when it is deleted' => [ true ] ];
+    }
+
+    /** There they are not in the database at all. */
+    public function test_with_a_persistent_object_cache_each_place_is_emptied(): void {
+        $emptied = [];
+        $note    = static function ( string $name ) use ( &$emptied ): bool {
+            $emptied[] = $name;
+            return true;
+        };
+        Functions\when( 'delete_transient' )->alias( $note );
+        Functions\when( 'wp_using_ext_object_cache' )->justReturn( true );
+        $GLOBALS['wpdb'] = new SqliteWpdb();
+        Resolver::forget_numbers();
+        $by_the_plugin = $emptied;
+        $emptied       = [];
+        $this->options_left( true, $note );
+
+        self::assertCount( 3 * Resolver::PLACES, $by_the_plugin );
+        self::assertSame( [], array_diff( $by_the_plugin, $emptied ) );
     }
 
     /** Each site of a network keeps its data until its own owner says otherwise. */

@@ -7,8 +7,9 @@ The promise: **sub-50ms filter queries on 100k+ product catalogs**, paired with
 UI inventions legacy faceting plugins don't ship, and an admin where a non-PHP
 developer can define and place facets without touching code.
 
-Measured on 100,000 products, a filter takes 64 to 386 ms on the first page that
-uses it and 2 to 57 ms after that, until a product changes. See the
+Measured on 100,000 products with six facets, a filter takes 64 to 386 ms on the
+first page that uses it. Its numbers are then kept for up to a day, or until a product
+changes, and it takes 2 to 57 ms. This is the plugin's own share of a page. See the
 [measured baseline](docs/architecture.md#measured-baseline).
 
 ## Features

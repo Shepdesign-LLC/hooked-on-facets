@@ -47,6 +47,7 @@ final class EmptyFacetTest extends TestCase {
         Functions\when( 'wp_cache_set' )->justReturn( true );
         $GLOBALS['wpdb']         = Mockery::mock()->shouldIgnoreMissing( [] ); // An index with nothing in it.
         $GLOBALS['wpdb']->prefix = 'wp_';
+        $GLOBALS['wpdb']->dbh    = (object) []; // Without a connection every query would have failed.
     }
 
     protected function tearDown(): void {

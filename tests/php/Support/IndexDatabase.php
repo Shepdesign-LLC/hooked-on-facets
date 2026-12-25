@@ -26,6 +26,15 @@ trait IndexDatabase {
 
     private SqliteWpdb $db;
 
+    /** Whether the site has a persistent object cache. */
+    private bool $persistent = false;
+
+    /** @var array<string, int> For how many seconds each transient, and each entry of the object cache, is kept. */
+    private array $kept_for = [];
+
+    /** @var string[] Every write of a transient, by its name. */
+    private array $transients_written = [];
+
     /** @var array<string, mixed> The object cache, which lasts as long as one page does. */
     private array $page_cache = [];
 
@@ -41,16 +50,20 @@ trait IndexDatabase {
             return true;
         } );
         Functions\when( 'get_transient' )->alias( fn( $name ) => $this->options[ "_transient_$name" ] ?? false );
-        Functions\when( 'set_transient' )->alias( function ( $name, $value ) {
+        Functions\when( 'set_transient' )->alias( function ( $name, $value, $seconds = 0 ) {
             $this->options[ "_transient_$name" ] = $value;
+            $this->kept_for[ $name ]      = $seconds;
+            $this->transients_written[] = $name;
             return true;
         } );
         Functions\when( 'apply_filters' )->alias( fn( $hook, $value ) => $hook === 'hof_reindex_run_seconds' ? $this->run_seconds : $value );
         Functions\when( 'wp_json_encode' )->alias( static fn( $data ) => json_encode( $data ) );
         Functions\when( 'number_format_i18n' )->alias( static fn( $n ) => (string) $n );
         Functions\when( 'wp_cache_get' )->alias( fn( $key, $group = '' ) => $this->page_cache[ "$group:$key" ] ?? false );
-        Functions\when( 'wp_cache_set' )->alias( function ( $key, $value, $group = '' ) {
+        Functions\when( 'wp_using_ext_object_cache' )->alias( fn() => $this->persistent );
+        Functions\when( 'wp_cache_set' )->alias( function ( $key, $value, $group = '', $seconds = 0 ) {
             $this->page_cache[ "$group:$key" ] = $value;
+            $this->kept_for[ "$group:$key" ]   = $seconds;
             return true;
         } );
         // An option is read again after this, so what another request has stored shows.
@@ -91,6 +104,7 @@ trait IndexDatabase {
             $this->db->get_col( "SELECT meta_value FROM wp_postmeta WHERE post_id = $id AND meta_key = '$key'" )
         ) );
         Functions\when( 'get_term' )->alias( fn( $id ) => $this->terms( "t.term_id = $id" )[0] ?? null );
+        Functions\when( 'is_taxonomy_viewable' )->alias( static fn( $taxonomy ) => in_array( $taxonomy, [ 'product_cat', 'product_brand' ], true ) );
         Functions\when( 'get_taxonomy' )->justReturn( (object) [ 'object_type' => [ 'product' ] ] );
         Functions\when( 'get_the_terms' )->alias( fn( $id, $taxonomy ) => $this->terms(
             "tt.taxonomy = '$taxonomy' AND tt.term_taxonomy_id IN ( SELECT term_taxonomy_id FROM wp_term_relationships WHERE object_id = $id )"

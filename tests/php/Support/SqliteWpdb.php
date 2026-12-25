@@ -147,6 +147,7 @@ final class SqliteWpdb {
             return 0; // MySQL has no objection, SQLite does.
         }
         $this->in_transaction = $sql === 'START TRANSACTION' || ( $this->in_transaction && ! $ends );
+        $sql = self::with_escapes( $sql );
         // SQLite deletes from one table only, without a join.
         $sql = (string) preg_replace( '/^DELETE i FROM (\S+) i\s+(.+)$/s', 'DELETE FROM $1 WHERE id IN (SELECT i.id FROM $1 i $2)', $sql );
         return (int) $this->db->exec( strtr( $sql, [ 'START TRANSACTION' => 'BEGIN', 'TRUNCATE TABLE' => 'DELETE FROM' ] ) );
@@ -224,12 +225,17 @@ final class SqliteWpdb {
         return $before;
     }
 
+    /** In MySQL a backslash takes the meaning from a % or _ by itself, in SQLite it has to be told. */
+    private static function with_escapes( string $sql ): string {
+        return (string) preg_replace( "/ LIKE '(?:[^']|'')*'/", "$0 ESCAPE '\\\\'", $sql );
+    }
+
     /** Null when it fails. MySQL's index hints and join orders change how fast an answer comes, not the answer. */
     private function read( string $sql ): ?\PDOStatement {
         if ( $this->reading !== null ) {
             ( $this->reading )( $sql );
         }
-        return $this->fails( $sql ) ? null : $this->db->query( (string) preg_replace( [ '/ USE INDEX \(\w+\)/', '/\bSTRAIGHT_JOIN\b/' ], [ '', 'JOIN' ], $sql ) );
+        return $this->fails( $sql ) ? null : $this->db->query( (string) preg_replace( [ '/ USE INDEX \(\w+\)/', '/\bSTRAIGHT_JOIN\b/' ], [ '', 'JOIN' ], self::with_escapes( $sql ) ) );
     }
 
     /**

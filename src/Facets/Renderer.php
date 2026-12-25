@@ -291,7 +291,7 @@ final class Renderer {
             ) );
             // phpcs:enable
         }
-        set_transient( self::TOTALS, [ $version => $totals ], 86400 ); // With an end, or WordPress would load it on every page.
+        set_transient( self::TOTALS, [ $version => $totals ], Resolver::seconds_to_keep() );
         return $totals[ $key ];
     }
 

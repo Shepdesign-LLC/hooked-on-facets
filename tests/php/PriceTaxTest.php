@@ -101,6 +101,16 @@ final class PriceTaxTest extends TestCase {
         self::assertSame( '5.35 to 128.4', $this->range() );
     }
 
+    /** Remembered numbers are rounded already. */
+    public function test_a_shop_that_drops_the_cents_gets_new_ends(): void {
+        \WC_Tax::$rates = [ 9 => [ 'rate' => '7.0000', 'compound' => 'no' ] ];
+        self::assertSame( '5.35 to 128.4', $this->range() );
+
+        Functions\when( 'wc_get_price_decimals' )->justReturn( 0 );
+
+        self::assertSame( '5 to 128', $this->range() );
+    }
+
     #[DataProvider( 'shops_and_facets_without' )]
     public function test_nothing_is_converted( callable $change ): void {
         $change( $this );

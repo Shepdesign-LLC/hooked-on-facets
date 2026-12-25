@@ -34,6 +34,7 @@ final class SlugMapperTest extends TestCase {
     protected function setUp(): void {
         parent::setUp();
         Monkey\setUp();
+        Functions\when( 'wp_using_ext_object_cache' )->justReturn( false );
         $this->cache       = [];
         $this->rows        = [];
         $this->query_count = 0;

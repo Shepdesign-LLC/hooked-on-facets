@@ -13,7 +13,7 @@ What you need to run HOF without sadness.
 | Memory limit | 128M | 256M+ |
 
 > [!IMPORTANT]
-> The resolver runs on the SQL `INTERSECT` operator, which MySQL added in **8.0.31** and MariaDB in **10.3**. On an older database one filter works, but two together show nothing. The Plugins screen says so when that is the case.
+> The resolver runs on the SQL `INTERSECT` operator, which MySQL added in **8.0.31** and MariaDB in **10.3**. On an older database two filters together show nothing. Before MySQL 8.0 and MariaDB 10.2 the filters have no options at all. The Plugins screen says so when your database is too old.
 >
 > We also don't support PHP 7.x. PHP 7.4 has been EOL since November 2022. If your host is still on it, ask them why.
 

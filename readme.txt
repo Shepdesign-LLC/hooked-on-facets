@@ -23,11 +23,13 @@ template files.
 a MySQL `INTERSECT` engine with covering indexes — not live `WP_Query` meta lookups.
 
 Measured on a Mac, with a test store of 100,000 products and six facets, its
-database in memory and no persistent object cache: finding the products takes 2 to 62 ms. The first page
-with a filter also counts the numbers next to the options, and takes 64 ms for one
-brand and 386 ms for a filter that nearly every product passes. The numbers are
-then remembered until a product changes, and the same page takes 2 to 57 ms.
-Building the index takes 23 seconds the first time, and about a minute to rebuild.
+database in memory and no persistent object cache: finding the products takes 2 to
+57 ms. The first page with a filter also counts the numbers next to the options, and
+takes 64 ms for one brand and 386 ms for a filter that nearly every product passes.
+The numbers of filters used lately are kept for up to a day, or until a product
+changes, and the same page then takes 2 to 57 ms. This is the plugin's own share:
+WordPress, your theme and the list of products come on top. Building the index takes
+23 seconds the first time, and about a minute to rebuild.
 
 = Facet types (10) =
 
@@ -47,8 +49,8 @@ matrix, and the saved comparison bin.
 = Resolver =
 
 A MySQL `INTERSECT` engine with AND-across-facets and per-facet OR or AND
-(`any` / `all`) matching, a version-invalidated result-set cache, and one grouped
-counts query per facet, two where all picked values have to match.
+(`any` / `all`) matching, a version-invalidated result-set cache, and one counts
+query for all facets, with a second one while a single filter is on.
 
 = Custom-field sources =
 
